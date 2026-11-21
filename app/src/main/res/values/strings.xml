@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Kstudy</string>
+    <string name="login_tagline">Điểm danh thông minh, theo dõi dễ dàng</string>
+    <string name="login_title">Đăng nhập</string>
+    <string name="login_subtitle">Chào mừng bạn trở lại</string>
+    <string name="login_username">Tên đăng nhập</string>
+    <string name="login_password">Mật khẩu</string>
+    <string name="login_audience">Dành cho quản trị viên, giáo viên và học sinh</string>
+    
+    <!-- Navigation Tabs -->
+    <string name="tab_dashboard">Tổng quan</string>
+    <string name="tab_teachers">Giáo viên</string>
+    <string name="tab_students">Học sinh</string>
+    <string name="tab_classes">Lớp học</string>
+    <string name="tab_profile">Cá nhân</string>
+    <string name="tab_scan">Quét QR</string>
+    <string name="tab_history">Lịch sử</string>
+</resources>

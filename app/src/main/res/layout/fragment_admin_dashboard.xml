@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?android:attr/colorBackground"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <LinearLayout style="@style/Widget.Kstudy.AppBar">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Tổng quan hệ thống"
+                android:textAppearance="@style/TextAppearance.Kstudy.Title" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="@dimen/screen_padding"
+            android:paddingBottom="24dp">
+
+            <!-- Headcount of the whole system -->
+            <LinearLayout
+                style="@style/Widget.Kstudy.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <LinearLayout style="@style/Widget.Kstudy.Stat">
+
+                    <TextView
+                        android:id="@+id/tvStatStudents"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="--"
+                        android:textAppearance="@style/TextAppearance.Kstudy.Headline" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Học sinh"
+                        android:textAppearance="@style/TextAppearance.Kstudy.Caption" />
+                </LinearLayout>
+
+                <View style="@style/Widget.Kstudy.Stat.Divider" />
+
+                <LinearLayout style="@style/Widget.Kstudy.Stat">
+
+                    <TextView
+                        android:id="@+id/tvStatClasses"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="--"
+                        android:textAppearance="@style/TextAppearance.Kstudy.Headline" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Lớp học"
+                        android:textAppearance="@style/TextAppearance.Kstudy.Caption" />
+                </LinearLayout>
+
+                <View style="@style/Widget.Kstudy.Stat.Divider" />
+
+                <LinearLayout style="@style/Widget.Kstudy.Stat">
+
+                    <TextView
+                        android:id="@+id/tvStatTeachers"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="--"
+                        android:textAppearance="@style/TextAppearance.Kstudy.Headline" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Giáo viên"
+                        android:textAppearance="@style/TextAppearance.Kstudy.Caption" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Attendance rate over every closed session -->
+            <LinearLayout
+                style="@style/Widget.Kstudy.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Tỷ lệ đi học"
+                            android:textAppearance="@style/TextAppearance.Kstudy.ItemTitle" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Tính trên các buổi điểm danh đã chốt"
+                            android:textAppearance="@style/TextAppearance.Kstudy.Caption" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvAvgAttendanceRate"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="16dp"
+                        android:text="--"
+                        android:textAppearance="@style/TextAppearance.Kstudy.ItemTitle" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <vn.edu.actvn.kstudy.ui.common.DonutChartView
+                        android:id="@+id/chartAdminAttendance"
+                        android:layout_width="112dp"
+                        android:layout_height="112dp" />
+
+                    <include
+                        android:id="@+id/legendAdminAttendance"
+                        layout="@layout/view_attendance_legend"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="24dp"
+                        android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- AI assistant entry (the admin bottom bar already has five tabs) -->
+            <LinearLayout
+                android:id="@+id/btnAdminAiAssistant"
+                style="@style/Widget.Kstudy.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:clickable="true"
+                android:clipToOutline="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_ai"
+                    app:tint="?attr/colorPrimary" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Hỏi trợ lý AI"
+                        android:textAppearance="@style/TextAppearance.Kstudy.Body.Strong" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Hỏi đáp về chuyên cần của toàn hệ thống"
+                        android:textAppearance="@style/TextAppearance.Kstudy.Caption" />
+                </LinearLayout>
+
+                <ImageView
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_marginStart="8dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron_right"
+                    app:tint="?attr/colorOutline" />
+            </LinearLayout>
+
+            <!-- Live attendance sessions panel (real Firestore data) -->
+            <TextView
+                style="@style/Widget.Kstudy.SectionHeader"
+                android:text="Phiên điểm danh đang diễn ra" />
+
+            <LinearLayout
+                android:id="@+id/layoutActiveSessions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

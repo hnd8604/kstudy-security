@@ -1,0 +1,47 @@
+# Android Studio / IntelliJ (may contain local paths and user settings)
+.idea/
+*.iml
+
+# Gradle and generated build output
+.gradle/
+.kotlin/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.apks
+
+# Machine-specific Android SDK configuration
+local.properties
+
+# Firebase / Google app configuration
+**/google-services.json
+**/GoogleService-Info.plist
+
+# Environment files and local secrets
+.env
+.env.*
+!.env.example
+secrets.properties
+keystore.properties
+
+# Signing keys and certificates
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+
+# Firebase Admin / Google Cloud service-account credentials
+**/firebase-adminsdk*.json
+**/*service-account*.json
+**/service-account*.json
+
+# Logs, heap dumps, and OS metadata
+*.log
+*.hprof
+.DS_Store
+Thumbs.db

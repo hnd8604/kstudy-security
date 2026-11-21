@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/menu_student_dashboard"
+        android:icon="@drawable/ic_dashboard"
+        android:title="Tổng quan" />
+    <item
+        android:id="@+id/menu_student_classes"
+        android:icon="@drawable/ic_class"
+        android:title="Lớp học" />
+    <item
+        android:id="@+id/menu_student_scan"
+        android:icon="@drawable/ic_scan"
+        android:title="Quét QR" />
+    <item
+        android:id="@+id/menu_student_ai"
+        android:icon="@drawable/ic_ai"
+        android:title="Trợ lý AI" />
+    <item
+        android:id="@+id/menu_student_profile"
+        android:icon="@drawable/ic_profile"
+        android:title="Cá nhân" />
+</menu>
