@@ -1,0 +1,11 @@
+# Không đưa bí mật, chứng chỉ, dữ liệu người dùng và rác build vào build context (và vào image)
+.env
+.env.*
+certs
+data/
+build/
+.gradle/
+.kotlin/
+.git
+.idea
+*.iml
