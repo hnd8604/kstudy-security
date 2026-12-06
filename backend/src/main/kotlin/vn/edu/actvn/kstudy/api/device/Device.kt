@@ -10,6 +10,10 @@ import jakarta.persistence.Id
 import jakarta.persistence.Table
 import org.springframework.data.jpa.repository.JpaRepository
 import java.time.Instant
+import jakarta.persistence.LockModeType
+import org.springframework.data.jpa.repository.Lock
+import org.springframework.data.jpa.repository.Query
+import org.springframework.data.repository.query.Param
 
 enum class DeviceStatus { ACTIVE, PENDING, REVOKED }
 
@@ -36,4 +40,9 @@ interface DeviceRepository : JpaRepository<Device, Long> {
     fun findAllByUserIdAndStatusNotOrderByCreatedAtDesc(userId: Long, status: DeviceStatus): List<Device>
     fun findAllByStatusOrderByCreatedAt(status: DeviceStatus): List<Device>
     fun existsByUserId(userId: Long): Boolean
+
+    // Đọc kèm khóa dòng cho thao tác đổi trạng thái của admin (I1)
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select d from Device d where d.id = :id")
+    fun findForUpdateById(@Param("id") id: Long): Device?
 }

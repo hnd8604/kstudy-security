@@ -16,6 +16,15 @@ class Cidr private constructor(private val network: ByteArray, private val prefi
     }
 
     companion object {
+        const val MIN_IPV4_PREFIX = 8
+        const val MIN_IPV6_PREFIX = 32
+        // ::ffff:0.0.0.0 – đại diện vùng IPv4-mapped
+        private val IPV4_MAPPED_ZERO = ByteArray(16).also { it[10] = 0xff.toByte(); it[11] = 0xff.toByte() }
+
+        // ::ffff:a.b.c.d (16 byte: 10 byte 0, 2 byte 0xff)
+        private fun isIpv4Mapped(b: ByteArray) =
+            b.size == 16 && (0 until 10).all { b[it] == 0.toByte() } && b[10] == 0xff.toByte() && b[11] == 0xff.toByte()
+
         // Ném IllegalArgumentException (thông báo tiếng Việt) nếu không phải IP/CIDR hợp lệ; ứng dụng không khởi động với cấu hình sai
         fun parse(text: String): Cidr {
             val trimmed = text.trim()
@@ -32,6 +41,15 @@ class Cidr private constructor(private val network: ByteArray, private val prefi
             require(prefix in 1..maxPrefix) { "app.rate-limit.trusted-nat-cidrs: '$trimmed' có tiền tố phải từ 1 đến $maxPrefix (không chấp nhận /0: tin cả Internet)" }
             // Dải ghi dạng IPv4 (hoặc IPv4-mapped ghi theo IPv6 với tiền tố IPv4) quy về 128 bit bằng cách cộng 96
             val bits = if (!host.contains(':')) 96 + prefix else prefix
+            // V5: chặn dải quá rộng ghép lại thành "cả Internet" (0.0.0.0/1 + 128.0.0.0/1, ::/1, ::ffff:0:0/96 = cả IPv4).
+            // Tối thiểu /8 cho IPv4 (kể cả IPv4-mapped: 96 + 8 bit), /32 cho IPv6. Dải NAT của trường thực tế là /16–/32 (xem README, N3).
+            val ipv4 = !host.contains(':') || isIpv4Mapped(bytes)
+            val minBits = if (ipv4) 96 + MIN_IPV4_PREFIX else MIN_IPV6_PREFIX
+            // L1: dải IPv6 ngắn hơn /104 mà bao trọn vùng IPv4-mapped (vd ::/32, ::/95) thì khớp MỌI client IPv4 (được quy về ::ffff:a.b.c.d)
+            val coversAllIpv4 = bits < 96 + MIN_IPV4_PREFIX && Cidr(bytes, bits).matches(IPV4_MAPPED_ZERO)
+            require(bits >= minBits && !coversAllIpv4) {
+                "app.rate-limit.trusted-nat-cidrs: '$trimmed' quá rộng (tối thiểu /$MIN_IPV4_PREFIX với IPv4, /$MIN_IPV6_PREFIX với IPv6); chỉ khai dải NAT của trường"
+            }
             return Cidr(bytes, bits)
         }
     }

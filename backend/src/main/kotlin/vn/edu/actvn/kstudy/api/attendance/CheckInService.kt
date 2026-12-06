@@ -24,6 +24,8 @@ import java.time.Clock
 import java.time.Instant
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import org.hibernate.exception.ConstraintViolationException
+import org.springframework.dao.DataIntegrityViolationException
 
 @Service
 class CheckInService(
@@ -54,8 +56,19 @@ class CheckInService(
         } catch (e: ApiException) {
             recordRejection(e, user)
             throw e
+        } catch (e: DataIntegrityViolationException) {
+            // I2: hai lượt check-in trùng gửi cùng lúc đều qua bước kiểm existsBy…, lượt sau vấp UNIQUE(session_id, student_id) lúc flush.
+            // Đổi thành đúng lỗi nghiệp vụ (cùng mã như khi kiểm tuần tự) để có audit CHECKIN_REJECTED và phản hồi nhất quán. Bắt ở đây, SAU khi transaction
+            // đã rollback (không bắt trong transaction: session Hibernate hỏng sau lỗi flush). Ràng buộc khác thì để GlobalExceptionHandler xử lý như cũ.
+            if (constraintName(e) != DUPLICATE_RECORD_CONSTRAINT) throw e
+            val conflict = ApiException.conflict("ALREADY_CHECKED_IN", "Bạn đã điểm danh phiên này rồi")
+            recordRejection(conflict, user)
+            throw conflict
         }
     }
+
+    private fun constraintName(e: DataIntegrityViolationException): String? =
+        generateSequence<Throwable>(e) { it.cause }.filterIsInstance<ConstraintViolationException>().firstOrNull()?.constraintName
 
     // Ghi audit trong transaction riêng của AuditService.log (lúc này không còn transaction nào đang mở).
     // Ghi audit lỗi thì vẫn trả đúng lỗi nghiệp vụ cho client (request vốn đã bị từ chối), nhưng phải để lại log lỗi để người vận hành biết.
@@ -165,3 +178,6 @@ class CheckInService(
         return point to distance
     }
 }
+
+// Tên Postgres tự đặt cho UNIQUE (session_id, student_id) của attendance_records (V1 không đặt tên)
+private const val DUPLICATE_RECORD_CONSTRAINT = "attendance_records_session_id_student_id_key"

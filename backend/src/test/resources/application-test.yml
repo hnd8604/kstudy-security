@@ -9,6 +9,9 @@ APP_QR_SECRET: dGVzdC1xci1zZWNyZXQta2V5LTMyLWJ5dGVzLWxvbmc=
 APP_ALLOW_SELF_REGISTER: "true"
 
 app:
+  jwt:
+    # V7: không đệm kiểm tra thu hồi token (mặc định thật 5 giây) để test thấy hiệu lực NGAY; cache được test riêng ở TokenRevocationCacheTest / TokenRevocationCacheTest (thuần đơn vị)
+    revocation-cache-ttl: 0s
   rate-limit:
     auth-per-minute: 100000
     check-in-per-minute: 100000
@@ -21,6 +24,8 @@ app:
     user-check-in-per-minute: 100000
     user-general-per-minute: 100000
     user-download-per-minute: 100000
+    # V3: nhiều test cho cùng một IP (127.0.0.1) nhận hàng chục 401 trong cùng cửa sổ (đồng hồ test đứng yên); giá trị thật (60) được test ở UnauthorizedRateLimitTest (hạ xuống 5 bằng @TestPropertySource)
+    unauthorized-per-minute: 100000
   limits:
     # Nhiều test cũ bắn 8-12 request song song từ cùng một IP (127.0.0.1): nới trần request đồng thời theo IP (mặc định thật là 8). Giá trị thật được test ở
     # ConcurrentRequestLimitTest (đặt lại 8 bằng @TestPropertySource).

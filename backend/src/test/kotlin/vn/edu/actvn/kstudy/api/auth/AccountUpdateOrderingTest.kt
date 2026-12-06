@@ -113,12 +113,19 @@ class AccountUpdateOrderingTest : IntegrationTest() {
         put(enabledUrl, mapOf("enabled" to true), adminToken).andExpect(status().isOk)
         put(enabledUrl, mapOf("enabled" to true), adminToken).andExpect(status().isOk)
 
-        // Xen kẽ tuần tự: sinh viên, admin, sinh viên (token của sinh viên bị thu hồi lúc tắt tài khoản: access token còn hạn nên vẫn dùng được)
-        assertThat(updateProfile(svToken).status).describedAs("hồ sơ sau khi admin bật lại").isEqualTo(200)
+        // Xen kẽ tuần tự: sinh viên, admin, sinh viên. V7: access token CŨ bị thu hồi ngay khi admin tắt tài khoản (kể cả bật lại sau đó), nên sinh viên đăng nhập lại sau mỗi lượt của admin
+        assertThat(updateProfile(svToken).status).describedAs("token cũ bị thu hồi sau khi admin tắt/bật tài khoản").isEqualTo(401)
+        val svTokenA = login("sv01")
+        assertThat(updateProfile(svTokenA).status).describedAs("hồ sơ sau khi admin bật lại").isEqualTo(200)
         put(enabledUrl, mapOf("enabled" to false), adminToken).andExpect(status().isOk)
         put(enabledUrl, mapOf("enabled" to true), adminToken).andExpect(status().isOk)
-        assertThat(changePassword(svToken).status).describedAs("đổi mật khẩu sau các thao tác của admin").isEqualTo(200)
-        put("/api/me", mapOf("fullName" to "Tên Lần Hai", "email" to "hai@example.com"), svToken).andExpect(status().isOk)
+        val svTokenB = login("sv01")
+        val changed = changePassword(svTokenB)
+        assertThat(changed.status).describedAs("đổi mật khẩu sau các thao tác của admin").isEqualTo(200)
+        // Đổi mật khẩu thu hồi token cũ (svTokenB) và trả cặp token mới
+        assertThat(updateProfile(svTokenB).status).describedAs("token cũ sau khi đổi mật khẩu").isEqualTo(401)
+        val svTokenC = JsonPath.read<String>(changed.getContentAsString(Charsets.UTF_8), "$.accessToken")
+        put("/api/me", mapOf("fullName" to "Tên Lần Hai", "email" to "hai@example.com"), svTokenC).andExpect(status().isOk)
 
         // Hai lần đặt lại mật khẩu liên tiếp, rồi sinh viên đăng nhập bằng mật khẩu tạm của lần SAU và đổi mật khẩu
         post("/api/admin/users/${user.id}/reset-password", token = adminToken).andExpect(status().isOk)
@@ -221,12 +228,20 @@ class AccountUpdateOrderingTest : IntegrationTest() {
         assertThat(row()["must_change_password"]).isEqualTo(true)
         assertThat(row()["full_name"]).isEqualTo("Tên Mới")
 
-        // Chiều ngược lại: sinh viên bị giữ giữa đọc và ghi, admin xong hẳn thao tác => sinh viên nhận 409 với thân đúng hợp đồng
+        // Chiều ngược lại: sinh viên bị giữ giữa đọc và ghi, admin xong hẳn thao tác => sinh viên nhận 409 với thân đúng hợp đồng.
+        // V7: token cũ đã bị thu hồi bởi lần đặt lại mật khẩu ở trên, nên đặt lại thêm một lần để có mật khẩu tạm, đăng nhập rồi ĐỔI mật khẩu tạm (W4: còn mật khẩu tạm
+        // thì không được PUT /api/me) và dùng token mới trong phản hồi change-password
+        val temporary = json<String>(post("/api/admin/users/${user.id}/reset-password", token = adminToken).andExpect(status().isOk), "$.temporaryPassword")
+        val temporaryToken = login("sv01", temporary)
+        val svTokenNow = json<String>(
+            post("/api/auth/change-password", mapOf("currentPassword" to temporary, "newPassword" to "MatKhauMoi-Tot-123"), temporaryToken).andExpect(status().isOk),
+            "$.accessToken",
+        )
         val gate = Gate()
         holdOnProfileEmail(gate)
         var studentBody = ""
         val studentStatus = interleave(gate, {
-            updateProfile(svToken).also { studentBody = it.getContentAsString(Charsets.UTF_8) }.status
+            updateProfile(svTokenNow).also { studentBody = it.getContentAsString(Charsets.UTF_8) }.status
         }) {
             post("/api/admin/users/${user.id}/reset-password", token = adminToken).andExpect(status().isOk)
         }

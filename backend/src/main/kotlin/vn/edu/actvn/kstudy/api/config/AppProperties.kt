@@ -21,6 +21,11 @@ data class AppProperties(
         val issuer: String = "kstudy-api",
         val accessTtl: Duration = Duration.ofMinutes(15),
         val refreshTtl: Duration = Duration.ofDays(14),
+        // V7: mỗi request đã xác thực đọc users.token_version + enabled để biết token còn hiệu lực không. Kết quả được nhớ TỐI ĐA chừng này (theo id người dùng): đó cũng là độ trễ tối đa
+        // giữa lúc admin vô hiệu hóa/đặt lại mật khẩu và lúc token cũ bị từ chối. 0 = không nhớ, đọc DB mỗi request (test dùng 0).
+        val revocationCacheTtl: Duration = Duration.ofSeconds(5),
+        // Trần số người dùng được nhớ. Khóa là id lấy từ token ĐÃ XÁC MINH chữ ký nên kẻ tấn công không tự chọn được; đầy thì người mới không được nhớ (đọc DB mỗi request), không bao giờ cho qua.
+        val revocationCacheMaxEntries: Int = 10_000,
     )
 
     // Mỗi mục đích một khóa riêng (key separation): lộ một khóa không ảnh hưởng các khóa còn lại
@@ -76,6 +81,10 @@ data class AppProperties(
         // trustedNatMultiplier lần. Mặc định rỗng = không dải nào. Chỉ dùng IP của socket; KHÔNG BAO GIỜ đọc header (X-Forwarded-For...).
         val trustedNatCidrs: List<String> = emptyList(),
         val trustedNatMultiplier: Int = 10,
+        // V3: số phản hồi 401 tối đa mỗi IP mỗi phút của endpoint ĐÃ XÁC THỰC (token sai/hết hạn/bị thu hồi, hoặc không token). Vượt thì request kế tiếp từ IP đó tới endpoint cần xác thực
+        // nhận 429 tới hết cửa sổ. Không đếm 401 của đăng nhập/đăng ký (đã có authPerMinute) và refresh/logout (refreshPerMinute). IP trong trustedNatCidrs được nhân trustedNatMultiplier
+        // như nhóm GENERAL: cả lớp sau một IP NAT cùng hết hạn access token (cấp cùng lúc) và mỗi máy sinh một 401 hợp lệ trước khi làm mới, nên trần phải đủ cho cả lớp.
+        val unauthorizedPerMinute: Int = 60,
     )
 
     // Lưu file minh chứng đơn xin nghỉ. dir phải nằm NGOÀI webroot và chỉ tiến trình server được đọc/ghi.

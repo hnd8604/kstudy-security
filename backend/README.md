@@ -61,6 +61,7 @@ Hai lưu ý đi kèm cách cấp quyền này (T7, T8):
   (`application-tls.yml`); HSTS bật trên HTTPS. Kiểm bằng OpenSSL trên docker compose thật: TLS 1.0/1.1 bị từ chối, suite CBC và RSA tĩnh bị từ chối.
 - Cổng quản trị 8081 (chỉ `health`) nghe `127.0.0.1` **trong container**, không publish; chỉ dùng cho healthcheck của Docker. Bộ lọc rate limit **không** áp cho cổng này,
   nhưng nó không tới được từ ngoài (đã thử từ máy chủ và từ container khác: kết nối bị từ chối). Mọi endpoint actuator khác không bật (`/actuator/env` trả 401).
+  Valve chặn đọc bỏ thân (`DisableSwallowOnUnreadBodyValve`) và trần extension/trailer có lẽ cũng **không** áp cho cổng này (customizer không sang context con của cổng quản trị, V4): chấp nhận vì cổng chỉ nghe `127.0.0.1` trong container.
 - **Không tin header proxy** (`forward-headers-strategy: none`, không có `APP_TRUSTED_PROXIES`, không có `server.tomcat.remoteip.*`): IP client là IP của kết nối TCP, cho cả rate limit
   lẫn audit. Giả `X-Forwarded-For`/`Forwarded`/`X-Real-IP` không đổi gì (xem `ClientIpSpoofingTest`, và đã thử trên compose thật).
 - Lưu ý khi chạy qua Docker: kết nối từ chính máy chủ qua `localhost` được docker-proxy chuyển và hiện ra là IP gateway của mạng Docker (vd 172.x.0.1), nên mọi kết nối từ
@@ -197,7 +198,8 @@ Lỗi luôn có dạng `{"code": "...", "message": "..."}`. App xử lý theo `c
 
 ## Giới hạn hiện tại (nên nêu trong báo cáo)
 
-- Access token còn hiệu lực tối đa 15 phút sau khi admin khóa tài khoản hoặc đặt lại mật khẩu (refresh token thì bị thu hồi ngay).
+- Thu hồi access token (V7): khi admin khóa tài khoản/đặt lại mật khẩu/đổi vai trò hoặc người dùng đổi mật khẩu, mọi access token cũ bị 401 `TOKEN_REVOKED` (so claim `tv` với `users.token_version`, migration V6), trễ tối đa `app.jwt.revocation-cache-ttl` (mặc định 5 giây, đệm trong RAM theo id người dùng; 0 = kiểm DB mỗi request). Mỗi request đã xác thực tốn thêm một truy vấn theo khóa chính khi hết đệm. Token cấp trước V7 bị từ chối (đăng nhập lại). Sửa hồ sơ và đăng nhập thêm máy không thu hồi token.
+- Bộ đếm 401 theo IP (V3): mỗi IP tối đa 60 phản hồi 401/phút (`app.rate-limit.unauthorized-per-minute`) từ endpoint đã xác thực, vượt thì 429 cho request kế tiếp tới endpoint cần xác thực (đăng nhập/refresh/logout vẫn dùng được); dải NAT tin cậy được nhân hệ số như nhóm chung. Đây là bộ đếm trong RAM như các bộ đếm khác. `/actuator/health` chỉ công khai trên cổng quản trị (profile tls); khi `bootRun` nó công khai và tính vào nhóm chung.
 - Rate limit đếm trong RAM, chỉ đúng khi chạy một instance API.
 - Cờ `rooted`/`emulator`/`mockLocation` do app tự báo nên có thể bị Frida vượt qua; cần tích hợp Play Integrity (`IntegrityPolicy`).
 - Tệp minh chứng vẫn được mã hóa/giải mã **trọn tệp trong RAM** (mã hóa theo luồng chưa làm); chỉ phần GHI phản hồi là stream từng khối 64 KB. Mỗi lượt tải tốn khoảng vài chục MB; chặn bằng rate limit tải, semaphore tải/gửi đồng thời, `mem_limit` và `-XX:MaxRAMPercentage`.

@@ -7,6 +7,8 @@ import org.slf4j.LoggerFactory
 import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
+import org.springframework.security.oauth2.jwt.JwtDecoder
+import org.springframework.security.oauth2.jwt.JwtException
 import org.springframework.web.filter.OncePerRequestFilter
 import vn.edu.actvn.kstudy.api.config.AppProperties
 import java.time.Clock
@@ -65,6 +67,14 @@ class FixedWindowRateLimiter(
             }
         }
         return counter.count.incrementAndGet() <= NatPolicy.scale(limit, multiplier)
+    }
+
+    // Khóa này đã chạm trần trong cửa sổ hiện tại chưa (count >= trần), KHÔNG đếm thêm. Dùng cho bộ đếm ghi nhận SAU (tryAcquire gọi khi đã có kết quả, xem RateLimitFilter 401):
+    // trần 60 nghĩa là 60 lượt được ghi nhận rồi lượt kế tiếp bị chặn. Khóa chưa có trong cửa sổ (hoặc bộ đếm đầy, không lưu khóa mới) thì chưa chạm trần.
+    fun isAtLimit(key: String, multiplier: Int = 1): Boolean {
+        val now = clock.millis()
+        val counter = counters[key] ?: return false
+        return counter.windowStart == now - now % windowMillis && counter.count.get() >= NatPolicy.scale(limit, multiplier)
     }
 
     fun secondsUntilReset(): Long = (windowMillis - clock.millis() % windowMillis + 999) / 1000
@@ -133,7 +143,13 @@ internal object RequestPaths {
 // Chỉ endpoint CHƯA xác thực (đăng nhập, đăng ký) giữ trần IP chặt; endpoint đã xác thực có trần IP cao (lưới đỡ cho NAT) và trần THẬT theo người dùng ở UserRateLimitFilter.
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
-class RateLimitFilter(props: AppProperties, clock: Clock, private val nat: NatPolicy) : OncePerRequestFilter() {
+class RateLimitFilter(
+    props: AppProperties,
+    clock: Clock,
+    private val nat: NatPolicy,
+    // M2: dùng để nhận ra request mang access token CHỮ KÝ HỢP LỆ khi IP đã chạm trần 401 (null trong test đơn vị dựng filter trực tiếp: khi đó không miễn)
+    private val jwtDecoder: JwtDecoder? = null,
+) : OncePerRequestFilter() {
     private val minute = Duration.ofMinutes(1)
     private val maxKeys = props.rateLimit.maxKeys
     private val auth = FixedWindowRateLimiter(props.rateLimit.authPerMinute, minute, clock, maxKeys, "auth")
@@ -141,6 +157,8 @@ class RateLimitFilter(props: AppProperties, clock: Clock, private val nat: NatPo
     private val checkIn = FixedWindowRateLimiter(props.rateLimit.checkInPerMinute, minute, clock, maxKeys, "check-in")
     private val general = FixedWindowRateLimiter(props.rateLimit.generalPerMinute, minute, clock, maxKeys, "general")
     private val download = FixedWindowRateLimiter(props.rateLimit.downloadPerMinute, minute, clock, maxKeys, "download")
+    // V3: các phản hồi 401 của endpoint đã xác thực, theo IP (ghi nhận SAU khi Spring Security trả lời, chặn từ request kế tiếp)
+    private val unauthorized = FixedWindowRateLimiter(props.rateLimit.unauthorizedPerMinute, minute, clock, maxKeys, "unauthorized")
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         val rawPath = request.requestURI
@@ -168,6 +186,18 @@ class RateLimitFilter(props: AppProperties, clock: Clock, private val nat: NatPo
         // IP kết nối thuộc dải NAT tin cậy (cấu hình) thì trần được nhân hệ số; mặc định 1. KHÔNG nhân cho nhóm chưa xác thực AUTH (đăng nhập/đăng ký) và TOKEN
         // (refresh/logout) (V2): kẻ trong dải tin cậy sẽ được dò mật khẩu/spam token nhiều gấp 10 lần, trong khi lớp học sau NAT đã có trần theo người dùng và bcrypt
         val multiplier = if (bucket == RequestPaths.Bucket.AUTH || bucket == RequestPaths.Bucket.TOKEN) 1 else nat.multiplierFor(request.remoteAddr)
+        // V3: bộ đếm 401 của endpoint đã xác thực. Loại: AUTH/TOKEN (đăng nhập sai trả 401 BAD_CREDENTIALS là chuyện bình thường của endpoint công khai, đã có trần riêng; chặn ở đây sẽ
+        // làm app không đăng nhập/làm mới token được để tự phục hồi) và /actuator/health (công khai khi bootRun, đếm vào GENERAL như mọi request; có profile tls thì trên cổng chính nó là 401
+        // như đường dẫn lạ, và cổng quản trị không qua bộ lọc này). Hệ số NAT áp như GENERAL: xem AppProperties.RateLimit.unauthorizedPerMinute.
+        val tracksUnauthorized = bucket != RequestPaths.Bucket.AUTH && bucket != RequestPaths.Bucket.TOKEN && !path.startsWith(HEALTH_PATH)
+        val unauthorizedMultiplier = nat.multiplierFor(request.remoteAddr)
+        // M2: chặn của bộ đếm 401 chỉ áp cho request KHÔNG có access token hợp lệ (không token, token giả/hết hạn). Request mang token đúng chữ ký vẫn qua (đã có trần THEO NGƯỜI DÙNG),
+        // nếu không thì một người cùng Wi-Fi gửi 60 request không token mỗi phút là chặn được điểm danh của cả lớp sau cùng IP NAT (rẻ hơn 5-20 lần so với vượt trần nhóm).
+        if (tracksUnauthorized && unauthorized.isAtLimit(ip, unauthorizedMultiplier) && !hasValidBearer(request)) {
+            response.setHeader("Retry-After", unauthorized.secondsUntilReset().toString())
+            reject(response, 429, "RATE_LIMITED", "Bạn thao tác quá nhanh, vui lòng thử lại sau")
+            return
+        }
         if (!limiter.tryAcquire(ip, multiplier) || (RequestPaths.isAttachmentDownload(path) && !download.tryAcquire(ip, multiplier))) {
             // Mọi bộ đếm dùng chung cửa sổ 1 phút, nên thời gian chờ như nhau
             response.setHeader("Retry-After", limiter.secondsUntilReset().toString())
@@ -175,11 +205,32 @@ class RateLimitFilter(props: AppProperties, clock: Clock, private val nat: NatPo
             return
         }
         chain.doFilter(request, response)
+        if (tracksUnauthorized && response.status == 401) unauthorized.tryAcquire(ip, unauthorizedMultiplier)
+    }
+
+    // Chỉ kiểm chữ ký HS256 + issuer + hạn (HMAC, vài micro giây, không chạm DB). Token đã bị thu hồi (V7) vẫn qua bước này rồi bị TokenRevocationFilter trả 401 và được đếm.
+    private fun hasValidBearer(request: HttpServletRequest): Boolean {
+        val decoder = jwtDecoder ?: return false
+        val header = request.getHeader("Authorization") ?: return false
+        if (!header.regionMatches(0, "Bearer ", 0, 7, ignoreCase = true)) return false
+        val token = header.substring(7).trim()
+        if (token.isEmpty() || token.length > MAX_BEARER_LENGTH) return false
+        return try {
+            decoder.decode(token); true
+        } catch (_: JwtException) {
+            false
+        }
     }
 
     private fun reject(response: HttpServletResponse, status: Int, code: String, message: String) {
         response.status = status
         response.contentType = "application/json;charset=UTF-8"
         response.writer.write("""{"code":"$code","message":"$message"}""")
+    }
+
+    private companion object {
+        const val HEALTH_PATH = "/actuator/health"
+        // JWT HS256 của ứng dụng dài vài trăm ký tự; chuỗi dài hơn chắc chắn không phải token của ta, không tốn công giải mã
+        const val MAX_BEARER_LENGTH = 4096
     }
 }

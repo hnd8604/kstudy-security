@@ -82,11 +82,14 @@ class AdminOperationPriorityTest : IntegrationTest() {
         assertThat(after["password_hash"]).isNotEqualTo(before["password_hash"])
         assertThat(after["must_change_password"]).isEqualTo(true)
         assertThat(after["full_name"]).describedAs("hồ sơ sinh viên vừa sửa không bị mất").isEqualTo("Tên Mới")
-        post("/api/auth/login", mapOf("username" to "sv01", "password" to temporary)).andExpect(status().isOk)
+        val svTokenAfterReset = login("sv01", temporary)
 
-        // Sinh viên cập nhật hồ sơ SAU đó (token cũ còn hạn): đọc dòng mới nhất, chỉ ghi cột hồ sơ, không đảo ngược mật khẩu tạm của admin
+        // Sinh viên cố cập nhật hồ sơ SAU đó: token cũ đã bị thu hồi (V7); token cấp sau lần đăng nhập bằng mật khẩu tạm mang cờ phải đổi mật khẩu nên
+        // PUT /api/me bị chặn 403 (W4). Dù thế nào, mật khẩu tạm của admin không bị đảo ngược và hồ sơ giữ nguyên.
         val hashAfterAdmin = row()["password_hash"]
-        assertThat(updateProfile(svToken, "Tên Lần Hai", "hai@example.com")).isEqualTo(200)
+        assertThat(updateProfile(svToken, "Tên Lần Hai", "hai@example.com")).describedAs("token cũ bị thu hồi").isEqualTo(401)
+        assertThat(updateProfile(svTokenAfterReset, "Tên Lần Hai", "hai@example.com")).describedAs("mật khẩu tạm chỉ được đọc hồ sơ").isEqualTo(403)
+        assertThat(row()["full_name"]).isEqualTo("Tên Mới")
         assertThat(row()["password_hash"]).describedAs("cập nhật hồ sơ không đảo ngược thao tác của admin").isEqualTo(hashAfterAdmin)
         assertThat(row()["must_change_password"]).isEqualTo(true)
         post("/api/auth/login", mapOf("username" to "sv01", "password" to temporary)).andExpect(status().isOk)

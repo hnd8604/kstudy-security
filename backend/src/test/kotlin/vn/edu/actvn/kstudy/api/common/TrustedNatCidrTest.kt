@@ -72,7 +72,13 @@ class NatPolicyTest {
 
     @Test
     fun `cau hinh sai (khong phai IP, tien to loi, tien to 0) lam ung dung khong khoi dong voi thong bao tieng Viet`() {
-        listOf("khong-phai-ip", "10.0.0.0/33", "10.0.0.0/abc", "10.0.0.0/0", "2001:db8::/129", "::/0", "300.1.1.1/24", "example.com/24").forEach { bad ->
+        listOf(
+            "khong-phai-ip", "10.0.0.0/33", "10.0.0.0/abc", "10.0.0.0/0", "2001:db8::/129", "::/0", "300.1.1.1/24", "example.com/24",
+            // V5: dải quá rộng ghép lại thành cả Internet / cả IPv4
+            "0.0.0.0/1", "128.0.0.0/1", "10.0.0.0/7", "::/1", "2001:db8::/31", "::ffff:0:0/96", "::ffff:10.0.0.0/103",
+            // L1: dải IPv6 ngắn bao trọn vùng IPv4-mapped (khớp mọi client IPv4)
+            "::/32", "::/64", "::/80", "::fff0:0:0/92",
+        ).forEach { bad ->
             assertThatThrownBy { NatPolicy(natProps(listOf(bad))) }
                 .describedAs(bad).isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("trusted-nat-cidrs")
         }

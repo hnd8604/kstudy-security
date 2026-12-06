@@ -8,6 +8,15 @@ import java.time.Instant
 // Spring Data JPA luôn dùng truy vấn tham số hóa (PreparedStatement): giá trị người dùng nhập
 // không bao giờ được ghép vào chuỗi SQL, nên không bị SQL Injection.
 interface UserRepository : JpaRepository<User, Long> {
+    // Trạng thái dùng để kiểm tra thu hồi access token theo từng request (V7): chỉ hai cột, không nạp entity (không giải mã email/điện thoại)
+    interface AuthState {
+        val tokenVersion: Long
+        val enabled: Boolean
+    }
+
+    @Query("select u.tokenVersion as tokenVersion, u.enabled as enabled from User u where u.id = :id")
+    fun findAuthState(@Param("id") id: Long): AuthState?
+
     fun findByUsername(username: String): User?
     fun existsByUsername(username: String): Boolean
     fun existsByStudentCode(studentCode: String): Boolean
@@ -56,13 +65,15 @@ interface UserRepository : JpaRepository<User, Long> {
     )
     fun resetLoginStateIfUnchanged(@Param("id") id: Long, @Param("hash") hash: String, @Param("now") now: Instant): Long?
 
+    // V7: ba câu UPDATE đổi mật khẩu / đặt lại mật khẩu / bật-tắt tài khoản dưới đây còn cộng token_version, làm mọi access token đã cấp trước đó bị từ chối (TokenRevocationService).
+    // Đổi vai trò do trigger trg_users_role_token_version (V6) lo. Đăng nhập, bộ đếm sai/khóa và sửa hồ sơ cố ý KHÔNG đụng cột này.
     // Đổi mật khẩu (T4): chỉ ghi nếu dòng vẫn đúng phiên bản đã đọc (chưa ai đổi mật khẩu/hồ sơ/vai trò/trạng thái), tài khoản còn bật và KHÔNG đang bị khóa
     // (N1: bộ đếm sai/khóa không tăng version, nên thiếu điều kiện này thì loạt yêu cầu đồng thời đọc user trước lúc bị khóa vẫn đổi được mật khẩu sau khi đã khóa).
     // Đổi thành công thì xóa bộ đếm sai (N2). Trả id nếu lượt này đã ghi, null nếu không (người gọi phân biệt khóa/xung đột).
     // Tăng version như một lần sửa entity, nên một lượt sửa bằng entity đang chạy dở sẽ gặp xung đột thay vì ghi đè.
     @Query(
         """
-        UPDATE users SET password_hash = :hash, must_change_password = FALSE, failed_attempts = 0, version = version + 1
+        UPDATE users SET password_hash = :hash, must_change_password = FALSE, failed_attempts = 0, version = version + 1, token_version = token_version + 1
         WHERE id = :id AND version = :version AND enabled = TRUE
           AND (locked_until IS NULL OR locked_until <= :now)
         RETURNING id
@@ -82,7 +93,7 @@ interface UserRepository : JpaRepository<User, Long> {
     // cột không đổi so với bản đã đọc không được ghi, và tài khoản bị khóa/tăng bộ đếm SAU lúc admin đọc vẫn còn khóa sau khi admin "đặt lại".
     @Query(
         """
-        UPDATE users SET password_hash = :hash, must_change_password = TRUE, failed_attempts = 0, locked_until = NULL, version = version + 1
+        UPDATE users SET password_hash = :hash, must_change_password = TRUE, failed_attempts = 0, locked_until = NULL, version = version + 1, token_version = token_version + 1
         WHERE id = :id
         RETURNING id
         """,
@@ -92,7 +103,7 @@ interface UserRepository : JpaRepository<User, Long> {
 
     @Query(
         """
-        UPDATE users SET enabled = :enabled, version = version + 1
+        UPDATE users SET enabled = :enabled, version = version + 1, token_version = token_version + 1
         WHERE id = :id
         RETURNING id
         """,

@@ -1,5 +1,6 @@
 package vn.edu.actvn.kstudy.api.config
 
+import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod
@@ -23,6 +24,8 @@ import org.springframework.security.oauth2.server.resource.web.authentication.Be
 import org.springframework.security.web.SecurityFilterChain
 import vn.edu.actvn.kstudy.api.crypto.Keys
 import vn.edu.actvn.kstudy.api.security.PasswordChangeRequiredFilter
+import vn.edu.actvn.kstudy.api.security.TokenRevocationFilter
+import vn.edu.actvn.kstudy.api.security.TokenRevocationService
 import java.time.Clock
 import java.time.Duration
 import javax.crypto.SecretKey
@@ -65,7 +68,7 @@ class SecurityConfig(private val props: AppProperties, private val clock: Clock)
     }
 
     @Bean
-    fun securityFilterChain(http: HttpSecurity): SecurityFilterChain {
+    fun securityFilterChain(http: HttpSecurity, revocation: TokenRevocationService): SecurityFilterChain {
         http {
             // API không dùng cookie mà dùng header Authorization: Bearer, nên không bị CSRF
             csrf { disable() }
@@ -86,7 +89,9 @@ class SecurityConfig(private val props: AppProperties, private val clock: Clock)
                 authorize(HttpMethod.POST, "/api/auth/refresh", permitAll)
                 authorize(HttpMethod.POST, "/api/auth/logout", permitAll)
                 authorize(HttpMethod.POST, "/api/auth/register", permitAll)
-                authorize("/actuator/health", permitAll)
+                // V3: health công khai CHỈ trên cổng quản trị. EndpointRequest tự biết cổng: khi management.server.port khác cổng chính (profile tls) thì trên cổng HTTPS chính nó KHÔNG khớp
+                // (không còn permitAll: cần đăng nhập như mọi đường dẫn lạ); khi cùng cổng (./gradlew bootRun, test MockMvc) thì khớp và công khai như trước, bị đếm vào bucket GENERAL.
+                authorize(EndpointRequest.to("health"), permitAll)
                 // Lớp chặn thứ nhất theo đường dẫn; từng controller còn có @PreAuthorize
                 authorize("/api/admin/**", hasRole("ADMIN"))
                 // Mặc định: mọi thứ khác phải đăng nhập (an toàn khi quên cấu hình endpoint mới)
@@ -95,6 +100,8 @@ class SecurityConfig(private val props: AppProperties, private val clock: Clock)
             oauth2ResourceServer {
                 jwt { jwtAuthenticationConverter = jwtAuthenticationConverter() }
             }
+            // Thứ tự: thu hồi token (401) trước, rồi mới tới buộc đổi mật khẩu (403). Hai filter cùng neo sau BearerTokenAuthenticationFilter, filter thêm trước chạy trước.
+            addFilterAfter<BearerTokenAuthenticationFilter>(TokenRevocationFilter(revocation))
             addFilterAfter<BearerTokenAuthenticationFilter>(PasswordChangeRequiredFilter())
         }
         return http.build()

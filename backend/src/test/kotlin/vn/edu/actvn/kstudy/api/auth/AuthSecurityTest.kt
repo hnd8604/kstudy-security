@@ -51,6 +51,16 @@ class AuthSecurityTest : IntegrationTest() {
         assertThat(auditActions()).contains("REFRESH_TOKEN_REUSED")
     }
 
+    // W4: khi còn mật khẩu tạm chỉ được ĐỌC hồ sơ, không được sửa
+    @Test
+    fun `W4 tai khoan mat khau tam doc duoc ho so nhung khong sua duoc`() {
+        createUser("sv01", Role.STUDENT, "AT1", mustChangePassword = true)
+        val token = login("sv01")
+        get("/api/me", token).andExpect(status().isOk)
+        put("/api/me", mapOf("fullName" to "Ten Moi"), token).andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("PASSWORD_CHANGE_REQUIRED"))
+    }
+
     @Test
     fun `tai khoan mat khau tam phai doi mat khau truoc khi dung API khac`() {
         createUser("sv01", Role.STUDENT, "AT1", mustChangePassword = true)

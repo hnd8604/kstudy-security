@@ -45,6 +45,8 @@ class RateLimitYamlTest {
         assertThat(rl.userCheckInPerMinute).isEqualTo(macDinh.userCheckInPerMinute)
         assertThat(rl.userGeneralPerMinute).isEqualTo(macDinh.userGeneralPerMinute)
         assertThat(rl.userDownloadPerMinute).isEqualTo(macDinh.userDownloadPerMinute)
+        // V3: bộ đếm 401 theo IP giữ mặc định 60 (không bị yml đè thành giá trị quá cao hay quá thấp)
+        assertThat(rl.unauthorizedPerMinute).isEqualTo(macDinh.unauthorizedPerMinute).isEqualTo(60)
     }
 
     @Test

@@ -15,6 +15,7 @@ import vn.edu.actvn.kstudy.api.config.AppProperties
 import vn.edu.actvn.kstudy.api.crypto.Hashing
 import vn.edu.actvn.kstudy.api.crypto.Randoms
 import vn.edu.actvn.kstudy.api.security.PasswordChangeRequiredFilter
+import vn.edu.actvn.kstudy.api.security.TokenRevocationService
 import vn.edu.actvn.kstudy.api.user.User
 import vn.edu.actvn.kstudy.api.user.UserRepository
 import vn.edu.actvn.kstudy.api.user.dto.UserResponse
@@ -23,7 +24,8 @@ import java.time.Instant
 import java.util.UUID
 
 // Hai loại token:
-//  - Access token: JWT ký HS256, sống 15 phút, server không cần tra database để kiểm tra.
+//  - Access token: JWT ký HS256, sống 15 phút. Chữ ký + hạn không cần database, nhưng mỗi request còn so claim "tv" với users.token_version (V7, TokenRevocationService)
+//    nên token bị thu hồi ngay khi tài khoản bị vô hiệu hóa/đổi mật khẩu/đổi vai trò.
 //  - Refresh token: chuỗi ngẫu nhiên 256 bit, sống 14 ngày, database chỉ lưu SHA-256 của nó.
 //    Mỗi lần dùng sẽ bị thu hồi và đổi sang token mới (rotation).
 @Service
@@ -47,6 +49,8 @@ class TokenService(
             .claim("role", user.role.name)
             .claim("usr", user.username)
             .claim(PasswordChangeRequiredFilter.CLAIM, user.mustChangePassword)
+            // V7: thế hệ token; lệch users.token_version (đổi mật khẩu, vô hiệu hóa...) thì token bị từ chối ngay, xem TokenRevocationService
+            .claim(TokenRevocationService.CLAIM, user.tokenVersion)
             .build()
         val header = JwsHeader.with(MacAlgorithm.HS256).build()
         val accessToken = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).tokenValue

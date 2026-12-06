@@ -324,6 +324,57 @@ class AttendanceSecurityTest : IntegrationTest() {
         assertThat(message).describedAs("thông báo: $message").doesNotContainPattern("\\d")
     }
 
+    // I2: hai check-in trùng đến cùng lúc → lượt sau vấp UNIQUE lúc ghi. Mô phỏng TẤT ĐỊNH bằng trigger chỉ có trong test: ngay trước khi dòng QR được chèn,
+    // trigger chèn sẵn một dòng cùng (session, student) như thể lượt kia vừa commit. Trước đây: 409 CONFLICT chung chung và KHÔNG có audit.
+    @Test
+    fun `I2 check-in trung dong thoi vap UNIQUE thi tra 409 ALREADY_CHECKED_IN va co audit`() {
+        val sessionId = openSession()
+        try {
+            jdbc.execute(
+                "CREATE OR REPLACE FUNCTION test_dup_insert() RETURNS trigger AS \$\$ BEGIN " +
+                    "INSERT INTO attendance_records (session_id, student_id, status, method, updated_at) VALUES (NEW.session_id, NEW.student_id, 'PRESENT', 'MANUAL', now()); " +
+                    "RETURN NEW; END \$\$ LANGUAGE plpgsql"
+            )
+            jdbc.execute("CREATE TRIGGER trg_test_dup BEFORE INSERT ON attendance_records FOR EACH ROW WHEN (NEW.method = 'QR') EXECUTE FUNCTION test_dup_insert()")
+
+            checkIn(qr = currentQr(sessionId)).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ALREADY_CHECKED_IN"))
+            assertThat(rejectionReasons()).containsExactly("ALREADY_CHECKED_IN")
+        } finally {
+            jdbc.execute("DROP TRIGGER IF EXISTS trg_test_dup ON attendance_records")
+            jdbc.execute("DROP FUNCTION IF EXISTS test_dup_insert()")
+        }
+    }
+
+    // I1: hai lượt thu hồi đồng thời trước đây cùng đọc ACTIVE (findById không khóa) → cả hai 200, hai dòng DEVICE_REVOKED. Nay đọc FOR UPDATE.
+    @Test
+    fun `I1 hai luot thu hoi dong thoi chi mot luot thanh cong va chi mot dong audit`() {
+        val admin = login("admin")
+        val deviceId: Int = json(get("/api/devices/me", studentToken), "$[0].id")
+        repeat(5) { round ->
+            if (round > 0) {
+                // Đặt lại ACTIVE để lặp vài vòng (tăng khả năng hai lượt chồng nhau)
+                jdbc.update("UPDATE devices SET status = 'ACTIVE' WHERE id = ?", deviceId.toLong())
+            }
+            val before = auditActions().count { it == "DEVICE_REVOKED" }
+            val start = java.util.concurrent.CountDownLatch(1)
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+            try {
+                val results = (1..2).map {
+                    pool.submit<Int> {
+                        start.await()
+                        post("/api/admin/devices/$deviceId/revoke", token = admin).andReturn().response.status
+                    }
+                }
+                start.countDown()
+                val statuses = results.map { it.get(30, java.util.concurrent.TimeUnit.SECONDS) }.sorted()
+                assertThat(statuses).describedAs("vòng $round").containsExactly(200, 409)
+            } finally {
+                pool.shutdownNow()
+            }
+            assertThat(auditActions().count { it == "DEVICE_REVOKED" } - before).describedAs("vòng $round: đúng một dòng audit").isEqualTo(1)
+        }
+    }
+
     private fun rejectionReasons(): List<String?> =
         jdbc.queryForList("SELECT details::jsonb ->> 'reason' FROM audit_logs WHERE action = 'CHECKIN_REJECTED' ORDER BY id", String::class.java)
 

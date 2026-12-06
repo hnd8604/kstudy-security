@@ -56,7 +56,8 @@ class DeviceService(
 
     @Transactional
     fun approve(deviceId: Long): DeviceResponse {
-        val device = devices.findById(deviceId).orElseThrow { ApiException.notFound("Không tìm thấy thiết bị") }
+        // Khóa dòng như revoke (L3): duyệt và thu hồi cùng lúc thì lần lượt, máy vừa bị thu hồi không bị duyệt đè thành ACTIVE
+        val device = devices.findForUpdateById(deviceId) ?: throw ApiException.notFound("Không tìm thấy thiết bị")
         if (device.status != DeviceStatus.PENDING) throw ApiException.conflict("NOT_PENDING", "Thiết bị không ở trạng thái chờ duyệt")
 
         val old = devices.findByUserIdAndStatus(device.userId, DeviceStatus.ACTIVE)
@@ -73,7 +74,8 @@ class DeviceService(
 
     @Transactional
     fun revoke(deviceId: Long): DeviceResponse {
-        val device = devices.findById(deviceId).orElseThrow { ApiException.notFound("Không tìm thấy thiết bị") }
+        // Khóa dòng (FOR UPDATE): hai lượt thu hồi đồng thời không cùng thấy ACTIVE, lượt sau chờ rồi thấy REVOKED (I1)
+        val device = devices.findForUpdateById(deviceId) ?: throw ApiException.notFound("Không tìm thấy thiết bị")
         // Đã thu hồi rồi thì không ghi audit DEVICE_REVOKED lần nữa (X6)
         if (device.status == DeviceStatus.REVOKED) {
             throw ApiException.conflict("DEVICE_ALREADY_REVOKED", "Thiết bị đã bị thu hồi trước đó")

@@ -74,4 +74,9 @@ class User(
     @Version
     @Column(nullable = false)
     var version: Long = 0
+
+    // Số thế hệ của access token (V6/V7), CHỈ ĐỌC từ entity: cột do UPDATE trong UserRepository (đổi mật khẩu, đặt lại mật khẩu, bật/tắt) và trigger (đổi vai trò)
+    // tăng, không bao giờ ghi từ entity nên sửa hồ sơ không làm nó đổi. TokenService ghi giá trị này vào claim "tv".
+    @Column(name = "token_version", nullable = false, insertable = false, updatable = false)
+    var tokenVersion: Long = 0
 }
