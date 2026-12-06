@@ -1,0 +1,132 @@
+package vn.edu.actvn.kstudy.api.config
+
+import org.springframework.boot.context.properties.ConfigurationProperties
+import java.time.Duration
+
+// Toàn bộ cấu hình "app.*" trong application.yml. Các khóa bí mật lấy từ biến môi trường / file .env.
+@ConfigurationProperties("app")
+data class AppProperties(
+    val jwt: Jwt,
+    val crypto: Crypto,
+    val qr: Qr,
+    val security: Security = Security(),
+    val rateLimit: RateLimit = RateLimit(),
+    val storage: Storage = Storage(),
+    val limits: Limits = Limits(),
+    val leave: Leave = Leave(),
+    val seed: Seed = Seed(),
+) {
+    data class Jwt(
+        val secret: String,
+        val issuer: String = "kstudy-api",
+        val accessTtl: Duration = Duration.ofMinutes(15),
+        val refreshTtl: Duration = Duration.ofDays(14),
+    )
+
+    // Mỗi mục đích một khóa riêng (key separation): lộ một khóa không ảnh hưởng các khóa còn lại
+    data class Crypto(
+        val aesKey: String,   // AES-256-GCM cho dữ liệu nhạy cảm
+        val hmacKey: String,  // HMAC cho blind index (tra cứu email đã mã hóa)
+    )
+
+    data class Qr(
+        val secret: String,
+        val stepSeconds: Long = 15,
+        val graceSteps: Long = 1,
+    )
+
+    data class Security(
+        val maxFailedLogins: Int = 5,
+        val lockDuration: Duration = Duration.ofMinutes(15),
+        val allowSelfRegister: Boolean = false,
+        val maxClockSkew: Duration = Duration.ofSeconds(60),
+        val maxLocationAccuracyMeters: Double = 150.0,
+        val rejectMockLocation: Boolean = true,
+        val rejectCompromisedDevice: Boolean = true,
+    )
+
+    // Giới hạn tần suất (mỗi cửa sổ 1 phút). HAI tầng (U4, NAT Wi-Fi trường: nhiều sinh viên cùng một IP):
+    //  - theo IP kết nối TCP (bộ lọc chạy TRƯỚC Spring Security nên chưa biết người dùng là ai): đăng nhập/đăng ký (`authPerMinute`) giữ chặt vì là endpoint chưa xác thực;
+    //    refresh/đăng xuất (`refreshPerMinute`) có bộ đếm riêng; các endpoint còn lại (đã xác thực) chỉ còn là "lưới đỡ" cao, đủ cho cả một lớp sau một IP;
+    //  - theo id người dùng (`user*`, bộ lọc chạy SAU Spring Security): đây mới là trần thật cho endpoint đã xác thực, đổi IP không né được.
+    // Dải NAT tin cậy (`trustedNatCidrs`, mặc định rỗng) nhân trần IP (phút và đồng thời) lên `trustedNatMultiplier` lần. IP lấy từ socket, không từ header nào.
+    data class RateLimit(
+        // Đăng nhập, đăng ký (chưa xác thực), theo IP
+        val authPerMinute: Int = 10,
+        // Điểm danh: trần IP là lưới đỡ (lớp 60 sinh viên điểm danh trong một phút); trần thật theo người dùng ở userCheckInPerMinute
+        val checkInPerMinute: Int = 300,
+        // Mọi endpoint đã xác thực còn lại (cả đổi mật khẩu): lưới đỡ theo IP
+        val generalPerMinute: Int = 1200,
+        // Đăng nhập đếm thêm theo tên đăng nhập (đã chuẩn hóa), nên đổi IP cũng không né được
+        val loginPerUsernamePerMinute: Int = 10,
+        // Tải tệp minh chứng (mỗi lần giải mã tốn RAM), đếm theo IP, ngoài giới hạn chung: lưới đỡ
+        val downloadPerMinute: Int = 300,
+        // Trần số khóa (IP) của mỗi bộ đếm theo IP và của bộ đếm theo tên đăng nhập. Đầy thì khóa mới được cho qua và có cảnh báo
+        // (fail-open, xem FixedWindowRateLimiter). Bộ đếm theo tên đăng nhập có trần riêng: khóa do kẻ tấn công chọn tự do.
+        val maxKeys: Int = 50_000,
+        val loginUsernameMaxKeys: Int = 20_000,
+        // POST /api/auth/refresh và /api/auth/logout theo IP, tách khỏi bộ đếm đăng nhập (app đăng nhập lại/làm mới token theo chu kỳ 15 phút của access token)
+        val refreshPerMinute: Int = 60,
+        // Trần THẬT của endpoint đã xác thực, theo id trong token (không phụ thuộc IP)
+        val userAuthPerMinute: Int = 10,        // /api/auth/* đã xác thực (đổi mật khẩu: tốn bcrypt, và chặn dò mật khẩu hiện tại bằng token bị lộ)
+        val userCheckInPerMinute: Int = 20,
+        val userGeneralPerMinute: Int = 120,
+        val userDownloadPerMinute: Int = 30,
+        // Dải CIDR (IPv4/IPv6, vd "192.168.10.0/24") của mạng NAT mà máy chủ tin: IP kết nối trong dải được nhân các trần THEO IP (phút và số request đồng thời) lên
+        // trustedNatMultiplier lần. Mặc định rỗng = không dải nào. Chỉ dùng IP của socket; KHÔNG BAO GIỜ đọc header (X-Forwarded-For...).
+        val trustedNatCidrs: List<String> = emptyList(),
+        val trustedNatMultiplier: Int = 10,
+    )
+
+    // Lưu file minh chứng đơn xin nghỉ. dir phải nằm NGOÀI webroot và chỉ tiến trình server được đọc/ghi.
+    data class Storage(
+        val dir: String = "./data/uploads",
+        val maxFileBytes: Long = 5L * 1024 * 1024,
+        val maxFilesPerRequest: Int = 3,
+        // Tổng dung lượng tệp mỗi sinh viên được tải lên trong cửa sổ quotaWindowDays ngày (mọi lớp, mọi trạng thái đơn)
+        val maxBytesPerStudentInWindow: Long = 50L * 1024 * 1024,
+        val quotaWindowDays: Long = 30,
+        // Số lượt tải tệp minh chứng được xử lý ĐỒNG THỜI. Mỗi lượt giữ vài bản sao của cả tệp trong RAM (đọc + giải mã), nên không
+        // giới hạn thì nhiều lượt cùng lúc là hết heap (OOM). Hết chỗ thì trả 429 ngay, không xếp hàng.
+        val maxConcurrentDownloads: Int = 4,
+        // Số lượt UPLOAD multipart được xử lý đồng thời trên toàn máy chủ (thay limit_conn của Nginx trước đây). Mỗi lượt có thể
+        // chiếm tới max-request-size (17 MB) trong tmpfs /tmp và vài chục MB heap lúc kiểm tra + mã hóa tệp. Hết chỗ thì 429 ngay.
+        val maxConcurrentUploads: Int = 2,
+        // Mỗi NGƯỜI DÙNG (id trong token) chỉ được giữ tối đa chừng này lượt upload cùng lúc, ngoài trần toàn hệ thống: một sinh viên mở 2 upload
+        // nhỏ giọt không chiếm hết chỗ của người khác (T3). Client gửi đơn tuần tự nên 1 là đủ.
+        val maxConcurrentUploadsPerUser: Int = 1,
+        // Mỗi người dùng tối đa chừng này lượt tải tệp cùng lúc (T5). Sinh viên còn không được chiếm hết chỗ: luôn chừa maxConcurrentDownloads / 4 chỗ
+        // (mặc định 4 chỗ -> 1 chỗ) cho giảng viên/admin, nên một lớp sinh viên đọc chậm không chặn được giảng viên xem minh chứng.
+        val maxConcurrentDownloadsPerUser: Int = 2,
+        // Tổng thời gian tối đa để ghi xong một response tải tệp (application.yml đưa cùng giá trị này vào spring.mvc.async.request-timeout)
+        val downloadTimeout: Duration = Duration.ofSeconds(30),
+    )
+
+    // Giới hạn cho thân request và số request đồng thời (T1, T2). Thay các lớp bảo vệ trước đây do Nginx đảm nhiệm.
+    data class Limits(
+        // Thân KHÔNG phải multipart tối đa chừng này byte: quá thì 413 ngay (theo Content-Length) hoặc khi đếm (chunked). Cũng là trần tài liệu JSON của Jackson.
+        val maxBodyBytes: Long = 64L * 1024,
+        // Số request đang xử lý ĐỒNG THỜI tối đa theo IP kết nối (không tính cổng quản trị). Vượt thì 429 ngay, không xếp hàng.
+        val maxConcurrentRequestsPerIp: Int = 8,
+        // Tổng thời gian tối đa để client gửi hết thân, tính từ lúc máy chủ bắt đầu đọc thân. Quá hạn thì 408 và đóng kết nối.
+        val jsonReadTimeout: Duration = Duration.ofSeconds(10),
+        val multipartReadTimeout: Duration = Duration.ofSeconds(90),
+        // Chuỗi dài nhất Jackson chịu đọc (lớp phòng thủ thứ hai sau bộ lọc kích thước thân)
+        val maxJsonStringLength: Int = 16_000,
+    )
+
+    // Hạn mức và cửa sổ ngày của đơn xin nghỉ
+    data class Leave(
+        // Số đơn PENDING tối đa của một sinh viên trong một lớp
+        val maxPendingPerClass: Int = 5,
+        val maxPastDays: Long = 30,
+        val maxFutureDays: Long = 60,
+        // Đơn gắn phiên: phiên không được mở quá số ngày này trước hôm nay
+        val maxSessionAgeDays: Long = 30,
+    )
+
+    data class Seed(
+        val enabled: Boolean = false,
+        val password: String = "",
+    )
+}
