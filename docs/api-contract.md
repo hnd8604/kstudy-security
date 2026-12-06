@@ -1,0 +1,167 @@
+# Hợp đồng API Kstudy
+
+> Đổi API thì cập nhật file này trước, rồi mới sửa code. Hiện file chỉ có mục "Đơn xin nghỉ" cùng các quy ước chung (giới hạn tần suất, đường dẫn, ký tự điều khiển, phân quyền); các mục khác (auth, user, lớp học, điểm danh, thiết bị, audit) sẽ bổ sung sau.
+
+## Quy ước chung
+
+- Địa chỉ gốc: **`https://<máy chủ>:8443/api`** (docker compose; cổng đổi bằng `KSTUDY_HTTPS_PORT`). Spring Boot tự chạy HTTPS (TLS 1.2/1.3, suite ECDHE + AEAD), **không còn Nginx** và **không có cổng HTTP thường**: gọi `http://...:8443` bị từ chối (400, không có dữ liệu API), **không có chuyển hướng HTTP -> HTTPS**, client phải gọi thẳng `https://`. Mọi phản hồi HTTPS có `Strict-Transport-Security: max-age=31536000 ; includeSubDomains`. Chứng chỉ server do CA riêng ký (`scripts/gen-certs.sh`); app ghim chứng chỉ/khóa công khai của server.
+- Gốc đường dẫn: `/api`. Xác thực bằng header `Authorization: Bearer <accessToken>`. JSON dùng camelCase, thời gian ISO-8601 UTC, ngày `yyyy-MM-dd`.
+- Danh sách có phân trang trả về `{ "items": [...], "page": 0, "size": 20, "totalItems": 42 }`. Tham số `page` (từ 0, tối đa 10000; lớn hơn trả **400** `INVALID_PAGE`), `size` (1..100, mặc định 20).
+- Lỗi: `{ "code": "MÃ_LỖI", "message": "thông báo tiếng Việt", "fields": { "tên trường": "lý do" } }` (`fields` chỉ có ở `VALIDATION_FAILED`; ở mọi lỗi khác thân **không có** khóa `fields`, không phải `"fields": null`).
+- Quy tắc quyền: sai vai trò trả **403** `FORBIDDEN`; đúng vai trò nhưng không sở hữu/không thuộc lớp (hoặc id không tồn tại) trả **404** `NOT_FOUND`, hai trường hợp sau không phân biệt được. Không có/sai/hết hạn token trả **401** (do Spring Security, kèm header `WWW-Authenticate`, thân trả lời có thể rỗng).
+- Giới hạn tần suất (bước 10, U4): vượt ngưỡng trả **429** `RATE_LIMITED` kèm header `Retry-After` (giây). Có **hai tầng**:
+  - **Theo IP của kết nối TCP** (các header `X-Forwarded-For`, `Forwarded`, `X-Real-IP` do client gửi **bị bỏ qua hoàn toàn**, cả cho giới hạn lẫn IP ghi trong audit). Với endpoint **chưa xác thực** trần này là trần thật: `/api/auth/login` và `/api/auth/register` **10 lần/phút/IP** (`app.rate-limit.auth-per-minute`). `POST /api/auth/login` còn bị giới hạn **10 lần/phút theo tên đăng nhập** (không phân biệt hoa thường, bỏ khoảng trắng hai đầu), đổi IP cũng không né được. `POST /api/auth/refresh` và `POST /api/auth/logout` có bộ đếm RIÊNG theo IP: **60 lần/phút** (`refresh-per-minute`), không còn dùng chung với đăng nhập. Với endpoint **đã xác thực**, trần theo IP chỉ là **lưới đỡ** cao để nhiều người sau cùng một IP (Wi-Fi trường, NAT) không chặn nhau: điểm danh **300**/phút/IP (`check-in-per-minute`), endpoint còn lại **1200**/phút/IP (`general-per-minute`), tải tệp minh chứng **300**/phút/IP (`download-per-minute`).
+  - **Theo người dùng** (id trong token, bộ lọc chạy SAU bước xác thực, không phụ thuộc IP) là trần thật của endpoint đã xác thực: `/api/auth/*` đã xác thực (đổi mật khẩu...) **10 lần/phút/người**, điểm danh **20 lần/phút/người**, endpoint còn lại **120 lần/phút/người**, **tải tệp minh chứng thêm 30 lần/phút/người** (`app.rate-limit.user-auth-per-minute`, `user-check-in-per-minute`, `user-general-per-minute`, `user-download-per-minute`). Một lớp 60 sinh viên cùng điểm danh qua một IP không bị 429 vì IP; một tài khoản spam vẫn bị 429.
+  - **NAT tin cậy** (tùy chọn): `app.rate-limit.trusted-nat-cidrs` (biến môi trường `APP_RATE_LIMIT_TRUSTED_NAT_CIDRS`, phân tách bằng dấu phẩy; mặc định rỗng) liệt kê dải CIDR (IPv4/IPv6) của mạng NAT; IP kết nối nằm trong dải được nhân các trần THEO IP lên `trusted-nat-multiplier` lần (mặc định 10), **trừ** hai nhóm chưa xác thực: đăng nhập/đăng ký (`auth-per-minute`) và refresh/logout (`refresh-per-minute`) **không bao giờ được nhân** (V2, bước 12). Trần số request ĐỒNG THỜI theo IP của IP trong dải cũng bị kẹp: `min(max-concurrent-requests-per-ip x hệ số, server.tomcat.threads.max / 2)` (và không thấp hơn trần gốc), để một máy trong dải tin cậy không chiếm hết luồng xử lý. Chỉ dùng IP của socket, không bao giờ đọc header.
+  - **Khuyến nghị cho app**: khi nhận 429 thì đọc `Retry-After`, chờ đúng chừng đó giây **cộng thêm độ trễ ngẫu nhiên (jitter) 0-2 giây** rồi mới thử lại, để cả lớp không cùng thử lại một lúc.
+  - IPv6 được đếm theo **tiền tố /64** (cả một dải /64 dùng chung một bộ đếm); địa chỉ IPv4-mapped (`::ffff:a.b.c.d`) được đếm như IPv4 `a.b.c.d`.
+  - Bộ đếm có **trần số khóa** (50.000 mỗi loại giới hạn trong một cửa sổ 1 phút): khi đã đủ, khóa mới **không bị chặn** (không từ chối người dùng thật chỉ vì kẻ khác làm đầy bộ đếm: fail-open) mà chỉ không được đếm trong cửa sổ đó; máy chủ ghi một cảnh báo mỗi cửa sổ (không kèm khóa). Khóa đang có vẫn đếm bình thường. Bộ đếm theo tên đăng nhập dùng khóa HMAC của tên đã chuẩn hóa và có trần riêng (20.000).
+  - Số **lượt gửi đơn (multipart) xử lý đồng thời** toàn hệ thống bị giới hạn (`app.storage.max-concurrent-uploads`, mặc định 2) và **mỗi người dùng tối đa 1 lượt** (`app.storage.max-concurrent-uploads-per-user`, theo id trong token): hết chỗ thì trả ngay **429** `RATE_LIMITED` kèm `Retry-After: 3`, không xếp hàng. Client gửi đơn tuần tự, không mở 2 lượt gửi song song của cùng một tài khoản.
+  - Số **request đang xử lý ĐỒNG THỜI theo IP kết nối** tối đa **8** (`app.limits.max-concurrent-requests-per-ip`, cổng quản trị 8081 không áp dụng): request thứ 9 cùng IP trả ngay **429** `RATE_LIMITED` (`Retry-After: 1`), không xếp hàng. Chỉ tính phần máy chủ còn giữ luồng xử lý: request tải tệp được tính tới lúc bắt đầu ghi response bất đồng bộ (phần ghi do giới hạn tải tệp và `app.storage.download-timeout` kiểm soát). Client nên mở ít kết nối song song (tối đa vài kết nối) tới máy chủ.
+- **Kích thước thân request**: thân không phải multipart tối đa **64 KB** (`app.limits.max-body-bytes`, 65536 byte). Khai `Content-Length` lớn hơn thì trả ngay **413** `BODY_TOO_LARGE` kèm `Connection: close` (không đọc thân, trước cả bước xác thực nên request không có token cũng nhận 413 chứ không phải 401). Request có thân mà dùng `Transfer-Encoding` (chunked) bị từ chối ngay bằng **411** `LENGTH_REQUIRED` (xem dưới), nên mọi thân JSON phải khai `Content-Length`. Ngoài ra bộ đọc JSON từ chối chuỗi dài quá 16.000 ký tự và tài liệu dài quá 65.536 ký tự (cũng 400/413, không bao giờ làm hết bộ nhớ). Multipart (gửi đơn) có trần riêng: mỗi tệp 5 MB, cả request 17 MB (**413** `FILE_TOO_LARGE`).
+- **Thời gian đọc thân request**: tổng thời gian client gửi hết thân bị giới hạn, tính từ lúc máy chủ bắt đầu đọc thân: JSON **10 giây** (`app.limits.json-read-timeout`), multipart **90 giây** (`app.limits.multipart-read-timeout`). Quá hạn (gửi nhỏ giọt) thì máy chủ trả **408** `REQUEST_TIMEOUT` kèm `Connection: close` rồi đóng kết nối; client phải gửi cả thân trong thời hạn này. Request bị từ chối trước khi đọc thân (401, 411, 413, 415, 429...) làm máy chủ **đóng kết nối** sau khi trả lời nếu thân chưa được gửi hết (Tomcat không đọc bỏ phần thân còn lại, kể cả khi client khai `Content-Length` rồi im lặng hoặc gửi chunk-extension nhỏ giọt): client mở kết nối mới cho request kế tiếp. Kết nối không gửi byte nào trong 8 giây (`server.tomcat.connection-timeout`) bị cắt.
+- **`Transfer-Encoding` (chunked) bị từ chối: 411** `LENGTH_REQUIRED` cho mọi request có header `Transfer-Encoding`, kèm `Connection: close`, trước cả bước xác thực. Client phải gửi `Content-Length` (OkHttp luôn gửi cho thân JSON và `MultipartBody`; `RequestBody` tự viết không biết độ dài thì phải đệm vào bộ nhớ trước).
+- **Multipart chỉ được nhận ở một chỗ**: `POST /api/classes/{classId}/leave-requests`. Chỉ nhận **`multipart/form-data`**: các loại `multipart/*` khác (`multipart/mixed`, `multipart/related`...) bị **415** `MULTIPART_NOT_ALLOWED` ở **mọi** đường dẫn, kể cả đường dẫn gửi đơn. Request `multipart/*` tới mọi đường dẫn/method khác (kể cả `POST /api/auth/login`) trả ngay **415** `MULTIPART_NOT_ALLOWED` kèm `Connection: close`, trước cả bước xác thực, không đọc thân.
+- **Xung đột cập nhật tài khoản**: `POST /api/auth/change-password` và `PUT /api/me` (thao tác của CHÍNH người dùng) dùng khóa lạc quan theo phiên bản dòng người dùng. Nếu giữa lúc đọc và lúc ghi có thao tác khác (ví dụ admin vô hiệu hóa hoặc đặt lại mật khẩu trong lúc người dùng đang đổi mật khẩu) thì lượt ghi của người dùng **không được ghi đè** mà trả **409** `UPDATE_CONFLICT`; thao tác đã hoàn tất trước đó được giữ nguyên và không cấp token mới. Client tải lại dữ liệu rồi thử lại nếu cần. Đổi mật khẩu cho tài khoản đã bị vô hiệu hóa cũng trả 409. **Thao tác của ADMIN (`POST /api/admin/users/{id}/reset-password`, `PUT /api/admin/users/{id}/enabled`) KHÔNG bao giờ thua 409** (từ bước 10): chúng ghi trực tiếp, luôn thắng và tăng phiên bản dòng, nên chính người dùng mới nhận 409 nếu bị admin xen vào. Id không tồn tại trả 404. `GET /api/admin/users?role=&q=` chạy được với mọi tổ hợp tham số (`q` bỏ trống/chỉ khoảng trắng nghĩa là không lọc theo `q`); `q` là chuỗi con theo nghĩa đen, không phân biệt hoa thường: `%`, `_`, `\` trong `q` là ký tự thường, không phải ký tự đại diện (X5); danh sách chưa phân trang.
+- **Đường dẫn có ký tự `%` bị từ chối: 400 `INVALID_PATH`** cho mọi request có `%` trong phần đường dẫn (không phải query string). API không có đường dẫn nào cần mã hóa phần trăm (id là số). Việc phân loại giới hạn tần suất dùng đường dẫn đã chuẩn hóa (bỏ `;tham-số`, gộp `//`, xử lý `.` và `..`), nên `/api//auth/login` hay `/api/auth/login;x=1` vẫn bị tính vào giới hạn đăng nhập.
+- Ký tự điều khiển: các trường chuỗi do client gửi (tên đăng nhập, họ tên, tên lớp/phòng, tên thiết bị, token, mã QR, chữ ký, lý do, ghi chú) **không được chứa ký tự điều khiển** (Unicode `Cc`, gồm NUL) hay ký tự định dạng vô hình (`Cf`, ví dụ U+200B, U+202E): trả **400** `VALIDATION_FAILED`, `fields` ghi trường vi phạm. Lý do nghỉ, ghi chú và lý do sửa điểm danh (nhiều dòng) cho phép xuống dòng và tab, và **cho phép** ký tự định dạng thường gặp khi dán văn bản (U+00AD, U+200B, U+200D dùng trong emoji ghép), nhưng vẫn **chặn** ký tự điều khiển, ký tự đảo chiều chữ (U+202A-U+202E, U+2066-U+2069) và U+2028/U+2029. Từ bước 8, trường nhiều dòng còn chặn thêm surrogate lẻ, ký tự thẻ U+E0000-U+E007F ("ASCII smuggling") và U+200E, U+200F, U+061C (đánh dấu chiều chữ ẩn). Các trường một dòng chặn thêm ký tự "trống" nhìn như khoảng trắng: U+3164, U+115F, U+1160, U+FFA0 (Hangul filler), U+2800 (braille trống), U+034F, bộ chọn biến thể U+FE00-U+FE0F và U+E0100-U+E01EF. Chuỗi khác rỗng mà **không có ký tự nhìn thấy được nào** (chỉ gồm khoảng trắng Unicode như U+00A0, U+3000, U+2007, ký tự vô hình, dấu tổ hợp trơ trọi) bị từ chối **400** `VALIDATION_FAILED` ở cả hai loại trường (chuỗi rỗng hoặc chỉ khoảng trắng ASCII vẫn do `@NotBlank`/tính tùy chọn của từng trường quyết định như trước). Emoji ghép bằng ZWJ và tiếng Việt dựng sẵn/tổ hợp vẫn hợp lệ ở trường nhiều dòng. Các trường một dòng còn chặn surrogate lẻ và U+2028/U+2029; **email** (`PUT /api/me`, tạo người dùng) cũng áp luật một dòng. Với `POST /api/auth/login`, tên đăng nhập chứa ký tự điều khiển trả 400 (trước đây 409), **không** ghi audit `LOGIN_FAILED` (đó không phải lần đoán mật khẩu của một tài khoản). Tên đăng nhập **không tồn tại** vẫn trả đúng thông báo 401 như sai mật khẩu, và audit `LOGIN_FAILED` ghi nhãn `unknown:<16 ký tự hex của HMAC>` thay vì tên người gửi (không ghi nguyên văn dữ liệu client tự đặt). Dữ liệu có byte NUL lọt tới database ở chỗ khác (ví dụ tham số tìm kiếm) trả **400** `INVALID_INPUT` thay vì 409/500.
+- Đăng nhập: bước băm mật khẩu (bcrypt) chạy **ngoài** transaction và khi thành công chỉ đặt lại bộ đếm sai/khóa (không ghi đè cả dòng người dùng): nếu giữa chừng admin đổi mật khẩu hoặc khóa tài khoản thì lần đăng nhập đó trả 401 (audit `LOGIN_FAILED` với `reason = CHANGED_DURING_LOGIN`) và thay đổi của admin được giữ nguyên.
+- `POST /api/auth/refresh` xoay vòng nguyên tử: hai yêu cầu song song cùng một refresh token chỉ một yêu cầu thành công; yêu cầu còn lại trả **401** và bị coi là dùng lại (thu hồi mọi phiên của người dùng, audit `REFRESH_TOKEN_REUSED`). **Client PHẢI tuần tự hóa việc làm mới token** (chỉ một yêu cầu `refresh` tại một thời điểm, các yêu cầu khác chờ kết quả rồi dùng token mới; ví dụ `Mutex` trong app Android): hai `refresh` song song làm thu hồi cả họ token và người dùng bị đăng xuất. **Tuần tự hóa cả `logout` cùng với `refresh`** (U9): client không gửi `logout` trong lúc một `refresh` đang chạy; chờ `refresh` xong rồi logout bằng refresh token MỚI. `logout` bằng token cũ đúng lúc nó bị `refresh` xoay vòng chỉ thu hồi token cũ, còn token mới do `refresh` cấp vẫn sống (người dùng tưởng đã đăng xuất nhưng chưa). `POST /api/auth/logout` thu hồi nguyên tử (một câu `UPDATE ... WHERE revoked_at IS NULL`): logout chạy song song với refresh thì token mới do refresh cấp không còn đọc-rồi-ghi đè.
+- **Mọi** điểm danh bị từ chối (mọi lỗi nghiệp vụ của `POST /api/attendance/check-in`: `CODE_REQUIRED`, `DEVICE_NOT_REGISTERED`, `STALE_REQUEST`, `BAD_SIGNATURE`, `COMPROMISED_DEVICE`, `INVALID_QR`, `QR_EXPIRED`, `INVALID_PIN`, `SESSION_CLOSED`, `NOT_FOUND` (không thuộc lớp), `LOCATION_REQUIRED`, `MOCK_LOCATION`, `LOCATION_INACCURATE`, `OUT_OF_RANGE`, `ALREADY_CHECKED_IN`) để lại audit `CHECKIN_REJECTED` với `details.reason` = mã lỗi (X3, bước 12); không ghi tọa độ. Dòng audit được ghi sau khi transaction của yêu cầu đã kết thúc (không giữ hai connection database cùng lúc) và không làm đổi mã/thân phản hồi. Lỗi kiểm tra dữ liệu đầu vào (`VALIDATION_FAILED`) xảy ra trước nghiệp vụ nên không có dòng audit này.
+- `OUT_OF_RANGE` (403) **không còn** nêu khoảng cách bằng mét trong `message` (W2): nhiều lần thử từ các vị trí khác nhau sẽ tam giác hóa được tọa độ lớp học. `message` chỉ báo ở ngoài phạm vi lớp học.
+- Thiết bị (W1, X6; bước 12): tài khoản **chưa từng có thiết bị nào** đăng ký máy đầu tiên thì thành `ACTIVE` ngay. Từ lần sau (kể cả khi máy cũ đã bị thu hồi `REVOKED`, tức tài khoản không còn máy `ACTIVE`) máy đăng ký mới luôn là `PENDING` và chỉ điểm danh được (`403` `DEVICE_NOT_REGISTERED` cho tới lúc đó) sau khi admin duyệt (`POST /api/admin/devices/{id}/approve`). `POST /api/admin/devices/{id}/revoke` với thiết bị đã `REVOKED` trả **409** `DEVICE_ALREADY_REVOKED` và không ghi audit lần nữa (thiết bị `ACTIVE`/`PENDING` thu hồi như cũ, audit `DEVICE_REVOKED`).
+- Đổi mật khẩu sai mật khẩu hiện tại (X2; bước 12): `POST /api/auth/change-password` đi cùng đường với đăng nhập sai: mỗi lượt sai (vẫn **400** `WRONG_PASSWORD`) cộng bộ đếm sai chung với đăng nhập, đủ `max-failed-logins` lượt thì khóa tài khoản như đăng nhập (audit `ACCOUNT_LOCKED`), các lượt sai còn lại ghi audit `PASSWORD_CHANGE_FAILED` (`details.reason` = `BAD_PASSWORD` kèm số lượt, hoặc `LOCKED`); không ghi mật khẩu. Khi tài khoản đang bị khóa, đổi mật khẩu trả **403** `ACCOUNT_LOCKED` (không kiểm tra mật khẩu, kể cả mật khẩu đúng) cho tới khi hết khóa.
+- Đóng phiên đua với thao tác đang ghi bản ghi điểm danh (X1; bước 12): check-in giữ khóa chia sẻ trên dòng phiên, sửa tay (`PUT /api/sessions/{id}/records/{studentId}`) và duyệt đơn nghỉ giữ khóa độc quyền trên dòng phiên, tới hết transaction của chúng; đóng phiên (`POST /api/sessions/{id}/close`, tự đóng, mở phiên mới) chờ các thao tác đó xong rồi mới ghi `ABSENT` cho người chưa có bản ghi. Hệ quả cho client: đóng phiên không còn bị `409` `CONFLICT` vì đua với một check-in/sửa tay vừa gửi (bản ghi của check-in/sửa tay được giữ, không bị ghi đè thành `ABSENT`); check-in gửi đúng lúc phiên đóng nhận `400` `SESSION_CLOSED`.
+- Phân quyền: mọi endpoint (trừ bốn endpoint đăng nhập công khai `login`, `refresh`, `logout`, `register`) có `@PreAuthorize`. `/api/classes`, `/api/classes/{id}`, `/api/me` và `POST /api/auth/change-password` dành cho mọi vai trò đã đăng nhập (STUDENT, TEACHER, ADMIN).
+
+## Đơn xin nghỉ (leave requests)
+
+Sinh viên gửi đơn cho một lớp mình học, gắn với **đúng một** trong hai: một phiên điểm danh (`sessionId`) hoặc một ngày (`leaveDate`), kèm lý do và tối đa 3 tệp minh chứng. Giảng viên của lớp duyệt hoặc từ chối.
+
+Trạng thái đơn: `PENDING` (đang chờ) → `APPROVED` hoặc `REJECTED`. Chỉ đơn `PENDING` mới duyệt/từ chối được; trạng thái cuối không đổi nữa.
+
+### Bảng endpoint
+
+| Method | Đường dẫn | Vai trò | Mô tả |
+|---|---|---|---|
+| POST | `/api/classes/{classId}/leave-requests` | STUDENT (thuộc lớp) | Gửi đơn, `multipart/form-data`. 201 + `Location: /api/leave-requests/{id}` |
+| GET | `/api/leave-requests/me?status=&page=&size=` | STUDENT | Đơn của chính mình, mới nhất trước |
+| GET | `/api/classes/{classId}/leave-requests?status=&page=&size=` | TEACHER của lớp, ADMIN | Đơn của lớp, lọc theo `status` (tùy chọn). Mỗi lần gọi thành công được ghi audit `LEAVE_LISTED` |
+| GET | `/api/leave-requests/{id}` | STUDENT chủ đơn, TEACHER của lớp, ADMIN | Chi tiết một đơn. Người xem không phải chủ đơn được ghi audit `LEAVE_VIEWED` |
+| POST | `/api/leave-requests/{id}/approve` | TEACHER của lớp | Duyệt. Body JSON tùy chọn `{ "note": "..." }` |
+| POST | `/api/leave-requests/{id}/reject` | TEACHER của lớp | Từ chối. Body JSON bắt buộc `{ "note": "..." }` (ghi chú không được trống) |
+| GET | `/api/leave-requests/{id}/attachments/{attachmentId}` | STUDENT chủ đơn, TEACHER của lớp, ADMIN | Tải tệp minh chứng. Mọi lần tải đều được ghi audit `LEAVE_ATTACHMENT_DOWNLOADED` |
+
+ADMIN chỉ xem và tải minh chứng, **không** duyệt/từ chối (403; ngoài `@PreAuthorize`, service cũng kiểm tra lại vai trò TEACHER). Id sinh viên luôn lấy từ token, không nhận từ body.
+
+### Gửi đơn: `POST /api/classes/{classId}/leave-requests`
+
+`Content-Type: multipart/form-data` gồm các phần:
+
+| Phần | Kiểu | Bắt buộc | Mô tả |
+|---|---|---|---|
+| `data` | `application/json` | có | `{ "reason": string, "sessionId": number?, "leaveDate": "yyyy-MM-dd"? }` |
+| `files` | tệp (lặp lại nhiều lần) | không | Tối đa 3 tệp, mỗi tệp tối đa 5 MB (cấu hình `app.storage.max-file-bytes`) |
+
+Ràng buộc `data`:
+- `reason`: bắt buộc, không rỗng, tối đa 1000 ký tự.
+- Phải có đúng một trong `sessionId` hoặc `leaveDate`. Phiên phải thuộc lớp `{classId}`. `leaveDate` trong khoảng 30 ngày trước đến **60 ngày** tới (giờ Việt Nam). Đơn gắn phiên: phiên không được mở quá 30 ngày trước (`INVALID_DATE`).
+- Trường lạ (ví dụ `studentId`, `status`) bị bỏ qua.
+
+Ràng buộc tệp:
+- Chỉ JPEG, PNG, PDF. Loại tệp được xác định bằng **magic bytes** của nội dung; `Content-Type` và đuôi tên tệp do client gửi không được tin.
+- Tên tệp trả về đã được làm sạch và đuôi đã chuẩn hóa theo loại thật (`jpg`, `png`, `pdf`).
+- Mỗi sinh viên tối đa **1 đơn `PENDING`** cho cùng một phiên (hoặc cùng một ngày trong cùng lớp). Đơn cũ bị từ chối thì gửi lại được.
+- Hạn mức chống làm đầy đĩa (kiểm tra trước khi đọc nội dung tệp, và có khóa theo sinh viên nên gửi đồng thời không vượt được):
+  - Tối đa **5 đơn `PENDING`** của một sinh viên trong một lớp (`app.leave.max-pending-per-class`). Đơn được duyệt/từ chối thì không còn chiếm chỗ.
+  - Tổng dung lượng tệp một sinh viên tải lên trong **30 ngày** (mọi lớp, kể cả đơn đã bị từ chối) tối đa **50 MB** (`app.storage.max-bytes-per-student-in-window`).
+
+Phản hồi 201 (`LeaveRequestResponse`):
+
+```json
+{
+  "id": 12,
+  "classId": 1,
+  "className": "AT18A",
+  "studentId": 4,
+  "studentName": "Nguyễn Văn A",
+  "studentCode": "AT180101",
+  "sessionId": 7,
+  "leaveDate": null,
+  "reason": "Em bị sốt, có giấy khám",
+  "status": "PENDING",
+  "reviewNote": null,
+  "reviewedBy": null,
+  "reviewedAt": null,
+  "createdAt": "2026-12-04T02:00:00Z",
+  "attachments": [
+    { "id": 30, "fileName": "giay-kham.png", "contentType": "image/png", "sizeBytes": 183422 }
+  ]
+}
+```
+
+Mọi endpoint trả đơn (xem, duyệt, từ chối, danh sách) dùng cùng cấu trúc `LeaveRequestResponse` này.
+
+### Duyệt / từ chối
+
+- `approve`: đơn → `APPROVED`. Nếu đơn gắn với `sessionId`, bản ghi điểm danh của sinh viên ở phiên đó chuyển thành `EXCUSED` (có phép; tạo bản ghi mới với `method = MANUAL` nếu chưa có), trong **cùng một transaction** với việc đổi trạng thái đơn. Đơn gắn với `leaveDate` không đổi điểm danh.
+- `reject`: đơn → `REJECTED`, bắt buộc kèm `note`. Không đổi điểm danh.
+- Ghi audit: `LEAVE_REQUESTED`, `LEAVE_APPROVED`, `LEAVE_REJECTED`; khi duyệt làm đổi điểm danh còn có `ATTENDANCE_EDITED` kèm giá trị cũ (`from`) và mới (`to`). Audit không chứa lý do nghỉ hay nội dung ghi chú.
+- Duyệt đơn khóa dòng điểm danh liên quan (cùng với sửa tay `PUT /api/sessions/{id}/records/{studentId}`): hai thao tác đồng thời chạy lần lượt, `from` trong audit luôn là trạng thái ngay trước đó.
+
+### Danh sách đơn của lớp và audit `LEAVE_LISTED`
+
+`GET /api/classes/{classId}/leave-requests` trả lý do nghỉ (dữ liệu sức khỏe) của nhiều sinh viên một lần, nên mỗi lần TEACHER/ADMIN gọi thành công đều ghi audit `LEAVE_LISTED` (`targetType = CLASS`, `targetId = classId`, `details` = `classId`, `page`, `size`, `status` nếu có lọc, `leaveRequestIds` = ID các đơn trả về). **Không** ghi lý do nghỉ hay tên tệp. Gọi vào lớp không phải của mình (404), sai vai trò (403) hay `page` quá lớn (400) thì không ghi. Cấu trúc trả lời không đổi. Sinh viên xem `GET /api/leave-requests/me` (đơn của chính mình) không ghi audit.
+
+### Gửi đơn đồng thời
+
+Hai yêu cầu gửi đơn đồng thời của **cùng một sinh viên** không chạy song song: yêu cầu đến sau bị từ chối ngay (không chờ). Thông thường là **429** `RATE_LIMITED` từ trần "1 lượt upload đồng thời mỗi người" (chặn ở bộ lọc, trước khi đọc thân); nếu lọt qua bộ lọc nhưng vẫn gặp khóa theo sinh viên trong service thì là **409** `LEAVE_SUBMIT_IN_PROGRESS`. Client xử lý cả hai như nhau: thử lại sau vài giây. Kết quả: số đơn/dung lượng tạo được không bao giờ vượt hạn mức, nhưng một loạt yêu cầu đồng thời có thể tạo được ít đơn hơn hạn mức.
+
+### Tải tệp minh chứng
+
+`GET /api/leave-requests/{id}/attachments/{attachmentId}` ghi audit `LEAVE_ATTACHMENT_DOWNLOADED` (ID tệp, ID đơn, ID lớp; **không** ghi tên tệp) rồi trả nội dung tệp với:
+- `Content-Type`: loại đã kiểm tra lúc tải lên (`image/jpeg`, `image/png` hoặc `application/pdf`).
+- `Content-Disposition: attachment; filename*=UTF-8''...` (luôn tải xuống, không mở trong trình duyệt).
+- `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`.
+
+Nội dung được **stream từng khối 64 KB** (không giữ cả phản hồi trong bộ đệm của máy chủ). Số lượt tải **đang xử lý hoặc đang ghi phản hồi** đồng thời toàn hệ thống bị giới hạn (`app.storage.max-concurrent-downloads`, mặc định 4, vì mỗi lượt giữ vài bản sao của cả tệp trong RAM); chỗ chỉ được nhả khi phản hồi đã ghi xong, client ngắt kết nối, hoặc quá **thời gian ghi tối đa** (`app.storage.download-timeout`, mặc định 30 giây; client đọc chậm quá hạn này bị cắt phản hồi giữa chừng). Hết chỗ thì trả ngay **429** `RATE_LIMITED` kèm `Retry-After: 2`, không xếp hàng, **không** ghi audit `LEAVE_ATTACHMENT_DOWNLOADED` (chưa tải được gì); client thử lại sau. Ngoài ra mỗi người dùng chỉ được **2** lượt tải đồng thời (`app.storage.max-concurrent-downloads-per-user`) và sinh viên chỉ được dùng `tổng - max(1, tổng/4)` chỗ khi tổng >= 2 (mặc định 3/4; tổng 2 hoặc 3 vẫn chừa 1 chỗ cho giảng viên/admin). Khi quá hạn ghi, chỗ chỉ được nhả sau khi luồng ghi dừng (không nhả sớm khi luồng ghi còn giữ tệp); vượt thì cũng 429 như trên. Mỗi IP còn bị giới hạn **8 request đang xử lý đồng thời** (xem mục giới hạn request).
+
+### Mã lỗi
+
+| HTTP | `code` | Khi nào |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` | `reason` trống, quá 1000 ký tự hoặc chứa ký tự điều khiển; `note` quá 500 ký tự hoặc chứa ký tự điều khiển |
+| 400 | `INVALID_PATH` | Đường dẫn có ký tự `%` (mọi endpoint) |
+| 400 | `INVALID_INPUT` | Dữ liệu chứa byte NUL lọt tới database |
+| 400 | `MALFORMED_REQUEST` | JSON hỏng, `status` không phải `PENDING/APPROVED/REJECTED` |
+| 400 | `INVALID_TARGET` | Không có hoặc có cả `sessionId` lẫn `leaveDate` |
+| 400 | `INVALID_DATE` | `leaveDate` ngoài khoảng cho phép, hoặc phiên điểm danh đã quá 30 ngày |
+| 400 | `INVALID_PAGE` | `page` lớn hơn 10000 (mọi endpoint phân trang) |
+| 400 | `TOO_MANY_FILES` | Quá 3 tệp |
+| 400 | `EMPTY_FILE` | Tệp rỗng |
+| 400 | `NOTE_REQUIRED` | Từ chối mà không có ghi chú |
+| 401 | (không có thân JSON) | Chưa đăng nhập hoặc token sai/hết hạn |
+| 403 | `FORBIDDEN` | Sai vai trò (ví dụ sinh viên gọi `approve`, admin gọi `approve`) |
+| 404 | `NOT_FOUND` | Không có lớp/phiên/đơn/tệp, hoặc không có quyền với chúng |
+| 409 | `LEAVE_ALREADY_PENDING` | Đã có đơn `PENDING` cho cùng phiên/ngày |
+| 409 | `LEAVE_PENDING_LIMIT` | Đã có đủ 5 đơn `PENDING` trong lớp này |
+| 409 | `LEAVE_STORAGE_QUOTA` | Tổng dung lượng tệp tải lên trong 30 ngày sẽ vượt 50 MB |
+| 409 | `LEAVE_SUBMIT_IN_PROGRESS` | Yêu cầu gửi đơn trước của chính sinh viên này đang được xử lý: thử lại sau vài giây |
+| 408 | `REQUEST_TIMEOUT` | Client gửi thân request quá chậm: tổng thời gian đọc thân vượt 10 giây (JSON) hoặc 90 giây (multipart); kèm `Connection: close` (mọi endpoint có thân) |
+| 409 | `LEAVE_NOT_PENDING` | Duyệt/từ chối đơn đã được xử lý |
+| 409 | `UPDATE_CONFLICT` | Tài khoản vừa bị thay đổi bởi thao tác khác trong lúc yêu cầu này đang chạy (người dùng đổi mật khẩu hoặc cập nhật hồ sơ trong lúc admin đặt lại mật khẩu/vô hiệu hóa xen vào): tải lại rồi thử lại. Chỉ phía người dùng nhận mã này; thao tác của admin không bao giờ trả 409 vì xung đột này |
+| 409 | `STUDENT_NOT_IN_CLASS` | Duyệt đơn gắn phiên nhưng sinh viên đã bị xóa khỏi lớp |
+| 413 | `FILE_TOO_LARGE` | Tệp vượt giới hạn kích thước |
+| 413 | `BODY_TOO_LARGE` | Thân không phải multipart lớn hơn 64 KB (theo `Content-Length`), kèm `Connection: close` (mọi endpoint có thân JSON) |
+| 415 | `UNSUPPORTED_FILE_TYPE` | Nội dung không phải JPEG/PNG/PDF |
+| 411 | `LENGTH_REQUIRED` | Request có header `Transfer-Encoding` (chunked); phải gửi `Content-Length`, kèm `Connection: close` |
+| 415 | `MULTIPART_NOT_ALLOWED` | Gửi `multipart/*` tới đường dẫn không nhận multipart (chỉ `POST /api/classes/{classId}/leave-requests` nhận), hoặc gửi loại `multipart/*` không phải `form-data` (vd `multipart/mixed`) tới bất kỳ đường dẫn nào, kèm `Connection: close` |
+| 429 | `RATE_LIMITED` | Quá số yêu cầu cho phép (theo IP, theo người dùng, tải tệp, đăng nhập theo tên đăng nhập), hết chỗ tải tệp đồng thời (`Retry-After: 2`, kể cả khi chính tài khoản này đang tải 2 tệp; sinh viên không chiếm hết chỗ: luôn chừa 1 chỗ cho giảng viên/admin) hoặc hết chỗ gửi đơn/tải lên đồng thời (`Retry-After: 3`, kể cả khi chính tài khoản này đang có một lượt gửi đơn chạy), hoặc quá 8 request đồng thời từ cùng một IP (`Retry-After: 1`) |
+| 500 | `INTERNAL_ERROR` | Lỗi máy chủ, ví dụ không ghi được tệp lên đĩa: đơn **không** được tạo, có thể gửi lại |
+
+### Lưu trữ và cấu hình
+
+- Tệp lưu trong thư mục `app.storage.dir` (biến môi trường `APP_STORAGE_DIR`, mặc định `./data/uploads`), ngoài webroot, tên là UUID ngẫu nhiên, nội dung mã hóa AES-256-GCM (thẻ xác thực GCM bảo đảm toàn vẹn). DB lưu tên gốc đã làm sạch (mã hóa), loại, kích thước.
+- Lý do nghỉ và ghi chú của giảng viên được mã hóa AES-256-GCM trong DB.
+- Giới hạn: `app.storage.max-file-bytes` (mặc định 5 MB, biến `APP_UPLOAD_MAX_FILE_BYTES`), `app.storage.max-files-per-request` (mặc định 3), `app.storage.max-bytes-per-student-in-window` (50 MB) và `app.storage.quota-window-days` (30), `app.leave.max-pending-per-class` (5), `app.leave.max-future-days` (60), `app.leave.max-past-days` (30), `app.leave.max-session-age-days` (30), `app.rate-limit.download-per-minute` (30), `app.rate-limit.login-per-username-per-minute` (10), `app.storage.max-concurrent-downloads` (4, biến `APP_STORAGE_MAX_CONCURRENT_DOWNLOADS`), `app.storage.max-concurrent-uploads` (2, biến `APP_STORAGE_MAX_CONCURRENT_UPLOADS`), `app.storage.max-concurrent-uploads-per-user` (1), `app.storage.max-concurrent-downloads-per-user` (2), `app.limits.max-body-bytes` (65536), `app.limits.max-concurrent-requests-per-ip` (8), `app.limits.json-read-timeout` (10s), `app.limits.multipart-read-timeout` (90s), `app.storage.download-timeout` (30s), `app.rate-limit.max-keys` (50000), `app.rate-limit.login-username-max-keys` (20000).
+- Máy chủ: HTTPS cổng 8443 (`KSTUDY_HTTPS_PORT`); cổng quản trị 8081 (chỉ `health`) nghe loopback trong container, không publish, chỉ dùng cho healthcheck của Docker.

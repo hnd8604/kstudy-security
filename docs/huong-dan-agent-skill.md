@@ -223,9 +223,9 @@ Mỗi phát hiện ghi: file:dòng, mức độ, kịch bản khai thác cụ th
 
 - **QR động:** `payload = sessionId | step | nonce`, `step = floor(now / 15s)`, `sig = HMAC-SHA256(APP_QR_SECRET, payload)`. Server chấp nhận step hiện tại ±`grace-steps`. Dùng một lần: unique `(session_id, student_id)` + lưu nonce đã dùng. Chống chia sẻ mã cho người vắng: bắt buộc thêm GPS + device binding. PIN 6 ký tự tính từ cùng HMAC (cắt ngắn) và có rate limit riêng.
 - **Device binding:** lần đăng nhập đầu, app sinh khóa EC P-256 trong Android Keystore và gửi public key lên. Mỗi lần check-in, app ký `challenge | sessionId | timestamp`, server kiểm chữ ký bằng key trong bảng `devices`. Đổi máy phải nhờ admin gỡ liên kết (có audit).
-- **GPS / geofence:** server tính khoảng cách Haversine tới vị trí giảng viên lúc mở phiên. Từ chối khi quá bán kính, `accuracy > 150m`, `isMock=true` hoặc lệch giờ quá 60s. Tọa độ lưu bằng AES-GCM. Lần bị từ chối ghi bằng `AuditService.logIndependently`.
+- **GPS / geofence:** server tính khoảng cách Haversine tới vị trí giảng viên lúc mở phiên. Từ chối khi quá bán kính, `accuracy > 150m`, `isMock=true` hoặc lệch giờ quá 60s. Tọa độ lưu bằng AES-GCM. Lần bị từ chối ghi audit `CHECKIN_REJECTED` bằng `AuditService.log` SAU KHI transaction điểm danh đã rollback (không lồng transaction REQUIRES_NEW: sẽ giữ hai connection cùng lúc).
 - **Root/emulator/Developer Options:** app kiểm tra file `su`, build tags, `Build.FINGERPRINT`/`HARDWARE` của emulator, `Settings.Global.DEVELOPMENT_SETTINGS_ENABLED`, rồi gửi cờ lên server. Báo cáo cần ghi rõ: phía client chỉ là **tín hiệu**, quyết định nằm ở server.
-- **SSL pinning:** OkHttp `CertificatePinner` + `network_security_config.xml`, pin SPKI SHA-256 của chứng chỉ Nginx, kèm một pin dự phòng.
+- **SSL pinning:** OkHttp `CertificatePinner` + `network_security_config.xml`, pin SPKI SHA-256 của chứng chỉ server (Spring Boot tự chạy HTTPS, không có Nginx), kèm một pin dự phòng (CA).
 - **Thông báo:** bảng `notifications` + `GET /api/notifications?since=`. WorkManager `PeriodicWorkRequest` 15 phút gọi API rồi hiện `NotificationCompat`. Backend có job `@Scheduled` tạo nhắc lịch và cảnh báo vắng quá số buổi.
 - **Quên mật khẩu (không có dịch vụ email):** admin cấp mật khẩu tạm, bắt đổi khi đăng nhập (`must_change_password` đã có). Muốn tự phục hồi thì dùng OTP qua SMTP (Mailpit khi demo): mã băm, hết hạn 10 phút, giới hạn số lần thử.
 
@@ -241,7 +241,7 @@ Mỗi phát hiện ghi: file:dòng, mức độ, kịch bản khai thác cụ th
 | 5 | Thống kê, xuất Excel (Apache POI), thông báo, proxy Gemini | backend-dev (`api-design`, `gemini-api-dev`) |
 | 6 | Android: Retrofit, lưu token, chuyển từng repository, gỡ Firebase | android-dev |
 | 7 | Android: SSL pinning, root/emulator, FLAG_SECURE, R8, WorkManager | android-dev (`r8-analyzer`) |
-| 8 | Docker Compose: Postgres + backend + Nginx (TLS) | backend-dev |
+| 8 | Docker Compose: Postgres + backend (Spring Boot tự chạy HTTPS/TLS, không Nginx) | backend-dev |
 | 9 | Rà soát toàn bộ, gom minh chứng cho báo cáo | security-auditor (`differential-review`, `sharp-edges`), `/security-review` |
 
 **Vòng lặp cho mỗi bước:**
