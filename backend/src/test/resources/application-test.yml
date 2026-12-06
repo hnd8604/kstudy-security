@@ -10,7 +10,7 @@ APP_ALLOW_SELF_REGISTER: "true"
 
 app:
   jwt:
-    # V7: không đệm kiểm tra thu hồi token (mặc định thật 5 giây) để test thấy hiệu lực NGAY; cache được test riêng ở TokenRevocationCacheTest / TokenRevocationCacheTest (thuần đơn vị)
+    # V7: không đệm kiểm tra thu hồi token (mặc định thật 5 giây) để test thấy hiệu lực NGAY; cache được test riêng ở TokenRevocationCacheTest (thuần đơn vị)
     revocation-cache-ttl: 0s
   rate-limit:
     auth-per-minute: 100000
