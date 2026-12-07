@@ -16,12 +16,12 @@ Ký hiệu trạng thái: **Xong** (có code và test), **Một phần**, **Chư
 | F2 | Quản lý lớp học | Tạo lớp, thêm thành viên, quản lý danh sách sinh viên | Xong: `/api/classes`, `/api/admin/classes` (tạo/sửa/xóa mềm, lịch học), thêm/xóa thành viên | **Qua backend** (bước 15) |
 | F3 | Tạo phiên điểm danh | Giảng viên mở phiên có thời hạn; QR động tự làm mới, mã PIN, hoặc GPS geofence | Xong: `POST /api/classes/{id}/sessions`, `GET /api/sessions/{id}/code`, tự đóng phiên | **Qua backend**: `ui/teacher/TeacherSessionStartFragment.kt`, `TeacherQrCodeFragment.kt` |
 | F4 | Điểm danh nhanh | Quét QR hoặc nhập PIN; ghi thời gian và trạng thái (có mặt / đi muộn / vắng / có phép) | Xong: `POST /api/attendance/check-in`, `GET /api/attendance/me` | Quét/nhập mã **qua backend** (`ui/student/StudentScanFragment.kt`); lịch sử qua `/api/classes/{id}/attendance` |
-| F5 | Đơn xin nghỉ | Gửi đơn, duyệt / từ chối, đính kèm minh chứng | Xong: module `leave/`, tệp minh chứng mã hóa | **Qua backend** (bước 15); chưa có màn chọn tệp minh chứng |
+| F5 | Đơn xin nghỉ | Gửi đơn, duyệt / từ chối, đính kèm minh chứng | Xong: module `leave/`, tệp minh chứng mã hóa | **Qua backend** (bước 15); bước 16: đính kèm tối đa 3 tệp JPEG/PNG/PDF ≤5 MB (kiểm theo nội dung), xem minh chứng qua tệp tạm bị xóa khi rời màn / khởi động / đăng xuất |
 | F6 | Điều chỉnh điểm danh thủ công | Giảng viên sửa kết quả, lưu lịch sử thay đổi | Xong: `PUT /api/sessions/{id}/records/{studentId}` + audit | Màn phiên đang mở: **qua backend**, bắt nhập lý do; màn lịch sử phiên cũ cũng qua backend |
 | F7 | Lịch sử và thống kê | Tra cứu lịch sử; tỷ lệ chuyên cần theo ngày / tuần / tháng / học phần; biểu đồ | Xong: `GET /api/classes/{id}/attendance` (sinh viên chỉ thấy bản ghi của mình), `GET /api/admin/stats` | Biểu đồ và điểm chuyên cần tính trên máy từ dữ liệu backend |
 | F8 | Cảnh báo và thông báo | Nhắc lịch điểm danh, cảnh báo vắng quá số buổi (push notification) | Xong: bảng `notifications` (V8), server tự tạo khi mở/đóng phiên, gửi/duyệt đơn; `/api/notifications`; xóa sau 90 ngày | WorkManager hỏi 15 phút/lần (`NotificationPollWorker`); nhắc lịch cục bộ (AlarmManager) |
 | F9 | Xuất báo cáo | Xuất danh sách điểm danh ra Excel | Dữ liệu từ `/api/classes/{id}/attendance` | `XlsxWriter` trên máy |
-| F10 | Quản trị hệ thống | Quản lý người dùng, lớp, phân quyền, xem nhật ký hoạt động | Xong: `/api/admin/users`, `/api/admin/devices`, `/api/admin/audit-logs` (+ `/verify` kiểm chuỗi băm) | **Qua backend** (bước 15): người dùng (xóa = khóa tài khoản, mật khẩu tạm do server sinh), lớp, import ≤200 dòng/lô; chưa có màn duyệt thiết bị |
+| F10 | Quản trị hệ thống | Quản lý người dùng, lớp, phân quyền, xem nhật ký hoạt động | Xong: `/api/admin/users`, `/api/admin/devices`, `/api/admin/audit-logs` (+ `/verify` kiểm chuỗi băm) | **Qua backend** (bước 15): người dùng (xóa = khóa tài khoản, mật khẩu tạm do server sinh), lớp, import ≤200 dòng/lô; bước 16: màn duyệt / thu hồi thiết bị |
 
 ## 2. Bảng cơ chế bảo mật
 
@@ -33,6 +33,7 @@ Ký hiệu trạng thái: **Xong** (có code và test), **Một phần**, **Chư
 - **Test:** `auth/AuthSecurityTest.kt`, `auth/LoginUnknownUserAuditTest.kt`.
 - **App:** đăng nhập và đổi mật khẩu gửi mật khẩu qua HTTPS đã ghim khóa (`data/repository/ApiAuthRepository.kt`), app không băm và không lưu mật khẩu. Đã xóa đường đăng nhập Firestore (có nhánh chấp nhận mật khẩu văn bản thuần).
 - **Bước 15:** tạo tài khoản, đặt lại mật khẩu và import hàng loạt đều do server sinh mật khẩu tạm (bắt đổi khi đăng nhập); app không còn `jbcrypt`. Import bcrypt chạy trên executor riêng có trần luồng, mỗi lúc một lượt import (`IMPORT_BUSY`), 3 lần/phút/admin.
+- **Bước 16:** mật khẩu tạm có hạn (`users.temp_password_expires_at`, mặc định 72 giờ). Hết hạn thì đăng nhập đúng mật khẩu nhận 401 `TEMP_PASSWORD_EXPIRED` (sai mật khẩu vẫn nhận phản hồi như cũ, không lộ trạng thái), refresh bị thu hồi, đổi mật khẩu bị chặn. Test: `auth/TempPasswordExpiryTest.kt`, `auth/TempPasswordExpiryRaceTest.kt`.
 - **Trạng thái:** **Xong**.
 
 ### S2. HTTPS/TLS và SSL Pinning
@@ -73,6 +74,7 @@ Ký hiệu trạng thái: **Xong** (có code và test), **Một phần**, **Chư
 - **Code:** `device/DeviceKeys.kt`, `device/DeviceService.kt`, `attendance/CheckInService.kt`, `db/migration/V7__device_key_unique.sql`; app: `security/DeviceKeyManager.kt` (EC P-256 trong Keystore, StrongBox nếu có), `data/repository/CheckInRepository.kt` (đăng ký khóa, ký yêu cầu, gửi `mockLocation` từ `Location.isMock`, độ chính xác GPS), `data/location/DeviceLocation.kt`. App còn từ chối gửi khi phát hiện vị trí giả lập.
 - **Test:** `attendance/AttendanceSecurityTest.kt` (chữ ký sai, thiết bị chưa duyệt, ngoài phạm vi, mock, khóa của tài khoản khác, đổi chủ máy); app: `util/CheckInPayloadTest.kt` (chuỗi ký trùng từng ký tự với server, kể cả khi máy dùng locale tiếng Việt).
 - **Trạng thái:** **Xong**.
+- **Bước 16:** admin duyệt / thu hồi thiết bị trên app (`ui/admin/AdminDevicesFragment.kt`), thấy tên và mã sinh viên của máy chờ duyệt (`AdminDeviceResponse`, không trả khóa công khai); duyệt máy mới tự thu hồi máy cũ (app hỏi xác nhận). Test: `device/AdminDeviceTest.kt`.
 
 ### S6. Phát hiện root, Developer Options và emulator
 
@@ -161,8 +163,9 @@ Ký hiệu trạng thái: **Xong** (có code và test), **Một phần**, **Chư
 - AES-GCM chưa dùng AAD gắn ciphertext với dòng / cột (test `@Disabled`): kẻ có quyền ghi DB có thể hoán đổi hai giá trị đã mã hóa.
 - Hệ thống chỉ chạy demo trên máy cá nhân; chưa xử lý cạn kết nối ở pha đọc header (cần firewall nếu ra Internet).
 - Bước 15: app đã gỡ hoàn toàn Firebase (Firestore, Firebase AI, App Check); mọi màn đi qua backend.
-- Trợ lý AI: `context` do app gửi nên người dùng có thể dùng proxy hỏi chuyện khác (kể cả giả lượt trả lời trong `history`) trong hạn mức 10/phút, 100/ngày; dữ liệu trong `context` chỉ là dữ liệu người đó vốn được xem, nhưng họ tên/mã sinh viên được gửi sang Google Gemini (chưa thay bằng bí danh).
-- Mật khẩu tạm chưa có hạn dùng phía server: ai có mật khẩu tạm và đăng nhập trước thì đặt được mật khẩu. App chỉ ghi file Excel tài khoản khi bấm Chia sẻ (`cacheDir/credentials/`) và xóa khi đóng / đăng xuất.
-- Mã sinh viên phân biệt hoa/thường ở DB.
+- Trợ lý AI: `context` do app gửi nên người dùng có thể dùng proxy hỏi chuyện khác (kể cả giả lượt trả lời trong `history`) trong hạn mức 10/phút, 100/ngày; dữ liệu trong `context` chỉ là dữ liệu người đó vốn được xem, nhưng từ bước 16 họ tên/mã sinh viên trong `context` được thay bằng bí danh `SV01`… trên máy (xem dòng dưới).
+- Mật khẩu tạm hết hạn sau 72 giờ (bước 16, `APP_TEMP_PASSWORD_TTL`); trong thời hạn đó ai có mật khẩu tạm và đăng nhập trước vẫn đặt được mật khẩu. App chỉ ghi file Excel tài khoản khi bấm Chia sẻ (`cacheDir/credentials/`) và xóa khi đóng / khởi động / đăng xuất.
+- Bí danh sinh viên trong trợ lý AI (bước 16) chỉ thay được ở mức cố gắng với câu người dùng tự gõ (biệt danh, gõ sai vẫn lọt); tên giảng viên và tên lớp vẫn gửi sang Gemini.
+- V9 đưa mã sinh viên về chữ hoa; dữ liệu cũ trùng khi bỏ hoa/thường bị đặt NULL (giá trị cũ lưu ở bảng `student_code_conflicts` để admin nhập lại).
 - App bị sửa (Frida, bản build lại) có thể sinh khóa mới cho mỗi tài khoản để lách quy tắc "một khóa một tài khoản"; cần Key Attestation / Play Integrity để chặn.
 - Danh sách phát hiện review và trạng thái từng mục: `.claude/TIEN-DO.md`.
