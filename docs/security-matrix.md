@@ -53,6 +53,7 @@ Ký hiệu trạng thái: **Xong** (có code và test), **Một phần**, **Chư
 - **Test:** `security/PreAuthorizeCoverageTest.kt` (quét mọi endpoint), `attendance/AttendanceSecurityTest.kt`, `leave/LeaveDataExposureTest.kt`, `auth/TokenRevocationTest.kt`.
 - **Trạng thái:** **Xong**.
 - **Bước 15:** lớp xóa mềm (`archived_at`) bị AccessGuard lọc ở mọi đường (404); `GET /api/classes/{id}/attendance` chỉ trả bản ghi của chính sinh viên; thông báo chỉ đọc/sửa/xóa được của mình, không có endpoint tạo. Test: `classroom/ClassManagementTest.kt`, `notification/NotificationTest.kt`.
+- **Sau bước 16 – giờ học kiểm ở backend:** trước đây chỉ app tắt nút mở phiên ngoài giờ (client-side, app bị sửa là qua mặt được). Nay `SessionService.open` tự phân tích lịch lớp (`attendance/ClassSchedule.kt`, không regex, tối đa 100 ký tự) theo giờ `Asia/Ho_Chi_Minh` của máy chủ và kiểm `startDate`/`endDate`; ngoài giờ, ngoài thời hạn lớp hoặc lịch không hợp lệ → 409 `OUTSIDE_SCHEDULE`, áp dụng cả ADMIN, không có cờ tắt. Khung giờ thử nghiệm `04:00-05:30` đã gỡ khỏi app. Test: `attendance/ClassScheduleTest.kt`, `attendance/SessionScheduleEnforcementTest.kt`.
 
 ### S4. QR Code có chữ ký, hạn ngắn, dùng một lần
 
