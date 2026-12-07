@@ -45,7 +45,7 @@ class CheckInPayloadTest {
         assertNull(CheckInPayload.classify("KS1.1.2.abc\nX"))
         assertNull(CheckInPayload.classify("KS1.1.2.abc' OR 1=1"))
         assertNull(CheckInPayload.classify("https://evil.example/KS1"))
-        // Mã QR kiểu cũ (Firestore, sinh trên máy) không còn được chấp nhận
+        // Mã QR kiểu cũ (sinh trên máy) không còn được chấp nhận
         assertNull(CheckInPayload.classify("ABCD-1234"))
     }
 }

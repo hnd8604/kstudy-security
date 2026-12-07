@@ -1,6 +1,6 @@
 package vn.edu.actvn.kstudy.data.model
 
-// A student asking to be excused from one lesson of a class (`leaveRequests` collection)
+// Đơn xin nghỉ của sinh viên cho một buổi học của lớp (dữ liệu từ backend /api/leave-requests)
 data class LeaveRequest(
     val id: String = "",
     val classId: String = "",
@@ -10,10 +10,12 @@ data class LeaveRequest(
     val date: String = "", // day of the lesson, "dd/MM/yyyy"
     val reason: String = "",
     val status: String = LeaveStatus.PENDING,
-    val createdAt: Long = 0L
+    val createdAt: Long = 0L,
+    val reviewNote: String = "", // ghi chú của giảng viên khi duyệt/từ chối
+    val attachmentNames: List<String> = emptyList() // tên các tệp minh chứng đã gửi kèm
 )
 
-// Values of the `status` field in the `leaveRequests` collection
+// Trạng thái của đơn xin nghỉ
 object LeaveStatus {
     const val PENDING = "PENDING"
     const val APPROVED = "APPROVED"

@@ -4,7 +4,10 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.text.InputFilter
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -14,6 +17,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import vn.edu.actvn.kstudy.R
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import vn.edu.actvn.kstudy.data.model.LeaveRequest
 import vn.edu.actvn.kstudy.data.model.LeaveStatus
 import vn.edu.actvn.kstudy.ui.adapter.StudentAdapter
 import vn.edu.actvn.kstudy.ui.common.AttendanceViews
@@ -105,28 +110,9 @@ class TeacherClassDetailFragment : Fragment() {
             "Lịch học: $schedule • Chỉ có thể mở điểm danh trong khung giờ học."
         }
 
-        // Phiên điểm danh mở trên backend (mã QR/PIN do server ký), không còn tạo phiên trên Firestore
+        // Phiên điểm danh mở trên backend (mã QR/PIN do server ký)
         btnCreate.setOnClickListener { openSecureSession(allowOpen = canOpenNow) }
         btnOpenActive.setOnClickListener { openSecureSession(allowOpen = canOpenNow) }
-
-        viewModel.openingSession.observe(viewLifecycleOwner) { opening ->
-            btnCreate.isEnabled = canOpenNow && !opening
-            btnCreate.text = if (opening) "Đang lấy vị trí…" else "Mở điểm danh (QR/mã)"
-        }
-
-        viewModel.openedSession.observe(viewLifecycleOwner) { sess ->
-            if (sess != null) {
-                viewModel.clearOpenedSession()
-                if (sess.location == null) {
-                    Toast.makeText(
-                        requireContext(),
-                        "Không lấy được vị trí của bạn nên phiên này không kiểm tra vị trí học sinh.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-                openSecureSession(allowOpen = canOpenNow)
-            }
-        }
 
         val tvLeaveRequestsTitle = view.findViewById<TextView>(R.id.tvLeaveRequestsTitle)
         val layoutLeaveRequests = view.findViewById<LinearLayout>(R.id.layoutLeaveRequests)
@@ -140,7 +126,7 @@ class TeacherClassDetailFragment : Fragment() {
             }
             for (request in requests) {
                 AttendanceViews.addLeaveRequest(layoutLeaveRequests, request, forTeacher = true) { approve ->
-                    viewModel.decideLeaveRequest(request, approve)
+                    if (approve) viewModel.decideLeaveRequest(request, true) else askRejectNote(request)
                 }
             }
         }
@@ -202,6 +188,38 @@ class TeacherClassDetailFragment : Fragment() {
         viewModel.loadLeaveRequests(classId)
 
         return view
+    }
+
+    // Từ chối đơn bắt buộc có ghi chú (server lưu và học sinh xem được)
+    private fun askRejectNote(request: LeaveRequest) {
+        val context = requireContext()
+        val input = EditText(context).apply {
+            hint = "Lý do từ chối"
+            filters = arrayOf(InputFilter.LengthFilter(500))
+        }
+        val holder = FrameLayout(context).apply {
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle("Từ chối đơn xin nghỉ")
+            .setView(holder)
+            .setPositiveButton("Từ chối", null)
+            .setNegativeButton("Hủy", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val note = input.text.toString().trim()
+                if (note.isEmpty()) {
+                    input.error = "Vui lòng nhập lý do từ chối"
+                } else {
+                    viewModel.decideLeaveRequest(request, false, note)
+                    dialog.dismiss()
+                }
+            }
+        }
+        dialog.show()
     }
 
     // Khung giờ học vẫn do lịch của lớp quyết định: ngoài giờ chỉ xem lại được phiên đang mở trên máy chủ

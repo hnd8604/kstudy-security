@@ -30,7 +30,8 @@ class AiChatViewModelTest {
 
     private val dataSource = FakeAttendanceDataSource(listOf(TestData.sampleClass(), TestData.emptyClass()))
     private val ai = FakeAiService()
-    private val viewModel = AiChatViewModel(dataSource, ai, today = { "Chủ Nhật, 11/10/2026" })
+    private var clock = 1_000_000L
+    private val viewModel = AiChatViewModel(dataSource, ai, today = { "Chủ Nhật, 11/10/2026" }, nowMillis = { clock })
 
     private val messages: List<ChatMessage> get() = viewModel.messages.value!!
 
@@ -177,7 +178,7 @@ class AiChatViewModelTest {
         viewModel.sendMessage("Em vắng mấy buổi?")
         advanceUntilIdle()
 
-        val instruction = ai.requests.single().systemInstruction
+        val instruction = ai.requests.single().context
         assertEquals(listOf("student:s3"), dataSource.calls)
         assertTrue(instruction.contains("học sinh Học sinh 3"))
         assertTrue(instruction.contains("Hôm nay là Chủ Nhật, 11/10/2026"))
@@ -193,7 +194,7 @@ class AiChatViewModelTest {
         viewModel.sendMessage("Ai vắng nhiều nhất?")
         advanceUntilIdle()
 
-        val instruction = ai.requests.single().systemInstruction
+        val instruction = ai.requests.single().context
         assertEquals(listOf("teacher:t1"), dataSource.calls)
         assertTrue(instruction.contains("giáo viên Nguyễn Văn An"))
         assertTrue(instruction.contains("Số lớp đang dạy: 1"))
@@ -208,18 +209,35 @@ class AiChatViewModelTest {
         viewModel.sendMessage("Tóm tắt")
         advanceUntilIdle()
 
-        val instruction = ai.requests.single().systemInstruction
+        val instruction = ai.requests.single().context
         assertEquals(listOf("all"), dataSource.calls)
         assertTrue(instruction.contains("Toàn hệ thống: 2 lớp học."))
     }
 
+    // Mỗi lần tải dữ liệu là 1 + (số lớp) yêu cầu mà server giới hạn 120/phút: tải một lần cho cả cuộc hội thoại
     @Test
-    fun sendMessage_reloadsDataForEveryQuestion() = runTest(mainDispatcherRule.dispatcher) {
+    fun sendMessage_loadsTheDataOnceForTheWholeConversation() = runTest(mainDispatcherRule.dispatcher) {
+        startAsStudent()
+        viewModel.sendMessage("Câu 1")
+        advanceUntilIdle()
+        clock += 60_000L
+        viewModel.sendMessage("Câu 2")
+        advanceUntilIdle()
+        viewModel.sendMessage("Câu 3")
+        advanceUntilIdle()
+
+        assertEquals(listOf("student:s3"), dataSource.calls)
+        assertEquals(3, ai.requests.size)
+        assertEquals(ai.requests[0].context, ai.requests[2].context)
+    }
+
+    @Test
+    fun sendMessage_afterTheCacheExpires_reloadsSoANewlyClosedSessionShowsUp() = runTest(mainDispatcherRule.dispatcher) {
         startAsStudent()
         viewModel.sendMessage("Câu 1")
         advanceUntilIdle()
 
-        // The teacher closes another session in which s3 was absent
+        // Giáo viên đóng thêm một buổi mà s3 vắng
         val sample = TestData.sampleClass()
         dataSource.classes = listOf(
             sample.copy(
@@ -227,11 +245,53 @@ class AiChatViewModelTest {
                 records = sample.records + TestData.record("d6", "s3", "ABSENT")
             )
         )
+        clock += AiChatViewModel.DATA_TTL_MS + 1
         viewModel.sendMessage("Câu 2")
         advanceUntilIdle()
 
         assertEquals(listOf("student:s3", "student:s3"), dataSource.calls)
-        assertTrue(ai.requests[1].systemInstruction.contains("có mặt 2, muộn 1, vắng 3, tỷ lệ đi học 50%"))
+        assertTrue(ai.requests[1].context.contains("có mặt 2, muộn 1, vắng 3, tỷ lệ đi học 50%"))
+    }
+
+    @Test
+    fun clearConversation_reloadsTheDataForTheNextQuestion() = runTest(mainDispatcherRule.dispatcher) {
+        startAsStudent()
+        viewModel.sendMessage("Câu 1")
+        advanceUntilIdle()
+
+        viewModel.clearConversation()
+        viewModel.sendMessage("Câu 2")
+        advanceUntilIdle()
+
+        assertEquals(listOf("student:s3", "student:s3"), dataSource.calls)
+    }
+
+    @Test
+    fun sendMessage_whenLoadingFailed_triesToLoadAgainOnTheNextQuestion() = runTest(mainDispatcherRule.dispatcher) {
+        startAsStudent()
+        dataSource.failure = IOException("no network")
+        viewModel.sendMessage("Câu 1")
+        advanceUntilIdle()
+        dataSource.failure = null
+
+        viewModel.sendMessage("Câu 2")
+        advanceUntilIdle()
+
+        assertEquals(listOf("student:s3", "student:s3"), dataSource.calls)
+        assertEquals(1, ai.requests.size)
+    }
+
+    @Test
+    fun start_forAnotherUser_doesNotReuseTheDataOfThePreviousOne() = runTest(mainDispatcherRule.dispatcher) {
+        startAsStudent()
+        viewModel.sendMessage("Câu 1")
+        advanceUntilIdle()
+
+        viewModel.start("s2", Role.STUDENT, "Học sinh 2")
+        viewModel.sendMessage("Câu 2")
+        advanceUntilIdle()
+
+        assertEquals(listOf("student:s3", "student:s2"), dataSource.calls)
     }
 
     @Test

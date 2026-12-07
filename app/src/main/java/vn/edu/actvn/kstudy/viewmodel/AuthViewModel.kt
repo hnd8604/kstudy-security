@@ -17,10 +17,11 @@ import vn.edu.actvn.kstudy.data.repository.ApiAuthRepository
 import vn.edu.actvn.kstudy.data.repository.CheckInRepository
 import vn.edu.actvn.kstudy.data.repository.PasswordChange
 import vn.edu.actvn.kstudy.data.repository.UserRepository
+import vn.edu.actvn.kstudy.data.repository.toUser
 import vn.edu.actvn.kstudy.util.ProfileRules
 
 class AuthViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = UserRepository(application.applicationContext)
+    private val repository = UserRepository()
     private val auth = ApiAuthRepository()
     private val checkIns = CheckInRepository(application.applicationContext)
 
@@ -30,11 +31,11 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     private val _loginResult = MutableLiveData<Pair<Boolean, String>>()
     val loginResult: LiveData<Pair<Boolean, String>> = _loginResult
 
-    // Outcome of the last profile update; the profile screen clears it once it has shown it
+    // Kết quả lần cập nhật hồ sơ gần nhất; màn hồ sơ xóa nó sau khi đã hiện
     private val _profileResult = MutableLiveData<Pair<Boolean, String>?>()
     val profileResult: LiveData<Pair<Boolean, String>?> = _profileResult
 
-    // Outcome of the last password change; the profile screen clears it once it has handled it
+    // Kết quả lần đổi mật khẩu gần nhất; màn hồ sơ xóa nó sau khi đã xử lý
     private val _passwordResult = MutableLiveData<PasswordChange?>()
     val passwordResult: LiveData<PasswordChange?> = _passwordResult
 
@@ -46,8 +47,8 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     var deviceNotice: String? = null
         private set
 
-    // The password the user has just signed in with. An account whose password an admin chose
-    // must replace it before going any further, and must not be asked to type it twice.
+    // Mật khẩu người dùng vừa dùng để đăng nhập. Tài khoản có mật khẩu do admin đặt phải đổi nó
+    // trước khi đi tiếp, và không bị bắt gõ lại hai lần.
     var signedInPassword: String = ""
         private set
 
@@ -67,12 +68,10 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 _loginResult.value = Pair(false, e.userMessage())
                 return@launch
             }
-            // Hồ sơ Firestore cùng tên đăng nhập, chỉ để các màn chưa chuyển sang API còn chạy
-            val legacy = repository.findProfileByUsername(apiUser.username)
             val notice = if (apiUser.role == Role.STUDENT && !apiUser.mustChangePassword) registerDevice(apiUser) else null
             val message = listOfNotNull("Đăng nhập thành công!", notice).joinToString(" ")
             signedInPassword = pass
-            _currentUser.value = toAppUser(apiUser, legacy)
+            _currentUser.value = apiUser.toUser()
             _loginResult.value = Pair(true, message)
         }
     }
@@ -94,43 +93,35 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         null
     }
 
-    // Vai trò, họ tên và cờ đổi mật khẩu luôn theo server; id Firestore giữ lại cho các màn cũ
-    private fun toAppUser(api: ApiUser, legacy: User?): User = (legacy ?: User(id = "api-${api.id}")).copy(
-        username = api.username,
-        passwordHash = "",
-        fullName = api.fullName.ifBlank { legacy?.fullName.orEmpty() },
-        role = api.role,
-        mustChangePassword = api.mustChangePassword,
-        studentCode = api.studentCode.ifBlank { legacy?.studentCode.orEmpty() },
-    )
-
-    fun initializeMockData() {
-        viewModelScope.launch {
-            repository.initializeMockDataIfNeeded()
-        }
-    }
-
     fun logout() {
         signedInPassword = ""
         _currentUser.value = null
         auth.logout()
     }
 
+    // Tải lại hồ sơ từ server (/api/me); lỗi mạng thì giữ hồ sơ đang có
     fun refreshProfile() {
         val current = _currentUser.value ?: return
         viewModelScope.launch {
-            val fresh = repository.getUserProfile(current.id)
-            if (fresh != null) {
-                _currentUser.value = fresh
+            try {
+                repository.getUserProfile(current.id)?.let { _currentUser.value = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Giữ hồ sơ đang hiển thị
             }
         }
     }
 
+    // userId chỉ để khớp chữ ký cũ: hồ sơ luôn là của người giữ token
     fun loadUser(userId: String) {
         viewModelScope.launch {
-            val user = repository.getUserProfile(userId)
-            if (user != null) {
-                _currentUser.value = user
+            try {
+                repository.getUserProfile(userId)?.let { _currentUser.value = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Màn chính vẫn mở với dữ liệu đã có; thử lại ở lần mở sau
             }
         }
     }
@@ -145,13 +136,18 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             _profileResult.value = Pair(false, ProfileRules.INVALID_EMAIL)
             return
         }
+        if (!ProfileRules.isValidPhone(phone)) {
+            _profileResult.value = Pair(false, ProfileRules.INVALID_PHONE)
+            return
+        }
         viewModelScope.launch {
-            val ok = repository.updateUserProfile(current.id, fullName, phone, personal)
-            if (ok) {
-                refreshProfile()
-                _profileResult.value = Pair(true, "Cập nhật hồ sơ thành công!")
-            } else {
-                _profileResult.value = Pair(false, "Cập nhật thất bại!")
+            _profileResult.value = try {
+                _currentUser.value = repository.updateUserProfile(current.id, fullName, phone, personal)
+                Pair(true, "Cập nhật hồ sơ thành công!")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Pair(false, e.userMessage().takeIf { e is ApiError } ?: "Cập nhật thất bại!")
             }
         }
     }
@@ -160,7 +156,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         _profileResult.value = null
     }
 
-    // The dialog has already checked the new password against PasswordRules
+    // Hộp thoại đã kiểm mật khẩu mới theo PasswordRules
     fun changePassword(currentPassword: String, newPassword: String) {
         val current = _currentUser.value
         if (current == null) {

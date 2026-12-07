@@ -9,5 +9,7 @@ data class Student(
     val phone: String = "",
     val avatarUrl: String = "",
     val major: String = "",
-    val personal: PersonalInfo = PersonalInfo()
+    val personal: PersonalInfo = PersonalInfo(),
+    // false: tài khoản đã bị admin khóa ("xóa" = khóa, lịch sử điểm danh được giữ lại)
+    val enabled: Boolean = true
 )

@@ -21,6 +21,7 @@ import vn.edu.actvn.kstudy.ui.adapter.AttendanceHistoryAdapter
 import vn.edu.actvn.kstudy.ui.common.AttendanceViews
 import vn.edu.actvn.kstudy.ui.common.FormFields
 import vn.edu.actvn.kstudy.util.LeaveRequestRules
+import vn.edu.actvn.kstudy.ui.common.showErrorsOf
 import vn.edu.actvn.kstudy.viewmodel.StudentViewModel
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -71,6 +72,7 @@ class StudentClassDetailFragment : Fragment() {
         val view = inflater.inflate(R.layout.fragment_student_class_detail, container, false)
 
         viewModel = ViewModelProvider(this)[StudentViewModel::class.java]
+        showErrorsOf(viewModel)
 
         val tvSubject = view.findViewById<TextView>(R.id.tvStudentDetailSubject)
         val tvInfo = view.findViewById<TextView>(R.id.tvStudentDetailClassInfo)

@@ -13,11 +13,11 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import vn.edu.actvn.kstudy.R
 
-// Android 13 and later show notifications only after the user has allowed them
+// Android 13 trở lên chỉ hiện thông báo sau khi người dùng cho phép
 object NotificationPermission {
 
-    // Asks once the user is signed in. After two refusals Android stops showing the question
-    // and this does nothing.
+    // Hỏi quyền sau khi người dùng đã đăng nhập. Sau hai lần từ chối Android không hiện câu hỏi nữa
+    // và hàm này không làm gì.
     fun requestIfNeeded(context: Context, launcher: ActivityResultLauncher<String>) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -26,21 +26,24 @@ object NotificationPermission {
     }
 }
 
-// Puts a notification in the status bar of the phone
+// Đưa thông báo lên thanh trạng thái của máy
 object SystemNotifier {
 
-    // What happens in a class: a session is opened, an absence is recorded, a leave request moves on
+    // Việc xảy ra ở lớp học: mở phiên điểm danh, ghi vắng, đơn xin nghỉ có tiến triển
     const val CHANNEL_CLASS_ACTIVITY = "class_activity"
 
-    // "Your lesson starts in 15 minutes"
+    // "Còn 15 phút nữa đến giờ lên lớp"
     const val CHANNEL_REMINDERS = "class_reminders"
 
-    // id: showing a notification again under the same id replaces it instead of stacking up
+    // Nội dung hiện trên màn hình khóa thay cho tiêu đề và nội dung thật
+    private const val PUBLIC_TEXT = "Bạn có thông báo mới từ Kstudy"
+
+    // id: hiện lại thông báo với cùng id thì thay thế cái cũ chứ không chất chồng
     fun show(context: Context, id: Int, title: String, body: String, channel: String) {
         if (!canNotify(context)) return
         ensureChannels(context)
 
-        // Same as tapping the app icon: the app comes back the way it was left
+        // Giống chạm vào biểu tượng app: app quay lại đúng trạng thái đang dở
         val openApp = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { intent ->
             PendingIntent.getActivity(
                 context, 0, intent,
@@ -54,13 +57,22 @@ object SystemNotifier {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            // Trên màn hình khóa chỉ hiện nội dung chung: tên lớp, ngày vắng không lộ cho người đứng cạnh
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, channel)
+                    .setSmallIcon(R.drawable.ic_notifications)
+                    .setColor(ContextCompat.getColor(context, R.color.primary))
+                    .setContentTitle(PUBLIC_TEXT)
+                    .build()
+            )
             .setAutoCancel(true)
             .setContentIntent(openApp)
             .build()
         try {
             NotificationManagerCompat.from(context).notify(id, notification)
         } catch (e: SecurityException) {
-            // The permission was taken away between the check and the call
+            // Quyền bị thu hồi giữa lúc kiểm tra và lúc gọi
         }
     }
 
@@ -68,12 +80,12 @@ object SystemNotifier {
         NotificationManagerCompat.from(context).cancel(id)
     }
 
-    // Removes every notification of the app from the status bar
+    // Gỡ mọi thông báo của app khỏi thanh trạng thái
     fun cancelAll(context: Context) {
         NotificationManagerCompat.from(context).cancelAll()
     }
 
-    // Android 13 and later only show notifications once the user has allowed them
+    // Android 13 trở lên chỉ hiện thông báo khi người dùng đã cho phép
     fun canNotify(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -83,7 +95,7 @@ object SystemNotifier {
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    // Creating a channel that already exists changes nothing
+    // Tạo lại kênh đã có thì không thay đổi gì
     private fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(

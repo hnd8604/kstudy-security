@@ -48,7 +48,9 @@ class TeacherAdapter(
             onDelete: (Teacher) -> Unit,
             onResetPassword: (Teacher) -> Unit
         ) {
-            tvName.text = teacher.name
+            // Tài khoản bị khóa (thay cho xóa) hiện rõ, nút "Xóa" đổi thành "Mở khóa"
+            tvName.text = if (teacher.enabled) teacher.name else "${teacher.name} (Đã khóa)"
+            btnDelete.text = if (teacher.enabled) "Khóa" else "Mở khóa"
             tvSubject.text = teacher.subject
             tvPhone.text = "SĐT: ${teacher.phone.ifBlank { "N/A" }}"
             

@@ -132,6 +132,8 @@ class ProfileFragment : Fragment() {
 
         btnLogout.setOnClickListener {
             NotificationCenter.signOut(requireContext())
+            // Không để lại báo cáo điểm danh hay danh sách tài khoản của người này cho người dùng kế tiếp
+            ReportSharer.clearAll(requireContext())
             authViewModel.logout()
             val intent = Intent(requireActivity(), LoginActivity::class.java)
             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK

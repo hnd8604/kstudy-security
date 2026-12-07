@@ -10,6 +10,7 @@ data class AiTurn(
 class AiServiceException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 interface AiService {
+    // context: chỉ là DỮ LIỆU điểm danh (văn bản). System instruction do server cố định theo vai trò.
     // Throws AiServiceException when no answer could be produced
-    suspend fun generate(systemInstruction: String, history: List<AiTurn>, message: String): String
+    suspend fun generate(context: String, history: List<AiTurn>, message: String): String
 }

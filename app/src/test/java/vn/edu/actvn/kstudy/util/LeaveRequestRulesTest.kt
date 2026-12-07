@@ -81,27 +81,4 @@ class LeaveRequestRulesTest {
             LeaveRequestRules.sorted(requests).map { it.id }
         )
     }
-
-    // --- Effect on attendance records ---
-
-    @Test
-    fun statusAfterApproval_excusesAnAbsence() {
-        assertEquals(EXCUSED, LeaveRequestRules.statusAfterApproval(ABSENT))
-    }
-
-    @Test
-    fun statusAfterApproval_keepsTheStatusOfAStudentWhoCameAnyway() {
-        assertEquals(PRESENT, LeaveRequestRules.statusAfterApproval(PRESENT))
-        assertEquals(LATE, LeaveRequestRules.statusAfterApproval(LATE))
-        assertEquals(EXCUSED, LeaveRequestRules.statusAfterApproval(EXCUSED))
-    }
-
-    @Test
-    fun initialStatus_isExcusedOnlyForStudentsWithAnApprovedRequest() {
-        val excused = setOf("s2")
-
-        assertEquals(ABSENT, LeaveRequestRules.initialStatus("s1", excused))
-        assertEquals(EXCUSED, LeaveRequestRules.initialStatus("s2", excused))
-        assertEquals(ABSENT, LeaveRequestRules.initialStatus("s1", emptySet()))
-    }
 }

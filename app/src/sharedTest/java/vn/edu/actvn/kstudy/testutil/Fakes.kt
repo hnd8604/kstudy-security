@@ -9,7 +9,7 @@ import vn.edu.actvn.kstudy.data.repository.StudentImportStore
 import vn.edu.actvn.kstudy.util.ExistingAccounts
 import vn.edu.actvn.kstudy.util.ImportedStudent
 
-// In-memory stand-in for Firestore
+// Bản giả trong bộ nhớ thay cho backend
 class FakeAttendanceDataSource(
     var classes: List<ClassAttendanceData> = emptyList()
 ) : AttendanceDataSource {
@@ -71,6 +71,9 @@ class FakeStudentImportStore(
     var failure: Exception? = null
     val imports = mutableListOf<Import>()
 
+    // Mật khẩu tạm "do server sinh": đoán trước được để test
+    var passwordsMade = 0
+
     override suspend fun getExistingAccounts(): ExistingAccounts {
         failure?.let { throw it }
         return existing
@@ -81,23 +84,28 @@ class FakeStudentImportStore(
         return classes
     }
 
-    override suspend fun importStudents(students: List<ImportedStudent>, classId: String?, alsoEnrollIds: List<String>) {
+    override suspend fun importStudents(
+        students: List<ImportedStudent>,
+        classId: String?,
+        alsoEnrollIds: List<String>
+    ): List<ImportedStudent> {
         failure?.let { throw it }
         imports.add(Import(students, classId, alsoEnrollIds))
+        return students.map { it.copy(password = "matkhau${++passwordsMade}") }
     }
 }
 
-// Records what the app would have sent to Gemini and answers from a script
+// Ghi lại những gì app sẽ gửi tới endpoint AI và trả lời theo kịch bản
 class FakeAiService : AiService {
 
-    data class Request(val systemInstruction: String, val history: List<AiTurn>, val message: String)
+    data class Request(val context: String, val history: List<AiTurn>, val message: String)
 
     val requests = mutableListOf<Request>()
     var failure: Exception? = null
     var reply: (Request) -> String = { "Trả lời cho: ${it.message}" }
 
-    override suspend fun generate(systemInstruction: String, history: List<AiTurn>, message: String): String {
-        val request = Request(systemInstruction, history.toList(), message)
+    override suspend fun generate(context: String, history: List<AiTurn>, message: String): String {
+        val request = Request(context, history.toList(), message)
         requests.add(request)
         failure?.let { throw it }
         return reply(request)

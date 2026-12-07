@@ -3,7 +3,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.google.gms.google.services)
 }
 
 // Cấu hình kết nối máy chủ đọc từ local.properties (không commit) hoặc -P khi build:
@@ -106,16 +105,10 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.constraintlayout)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.firebase.firestore)
-    implementation(libs.firebase.ai)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.material)
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.zxing:core:3.5.3")
-    implementation("org.mindrot:jbcrypt:0.4")
-
-    // Lets a debug build pass Firebase App Check (required by Firebase AI Logic) with a debug token
-    debugImplementation(libs.firebase.appcheck.debug)
-    releaseImplementation(libs.firebase.appcheck.playintegrity)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

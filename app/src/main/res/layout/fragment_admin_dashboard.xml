@@ -203,7 +203,7 @@
                     app:tint="?attr/colorOutline" />
             </LinearLayout>
 
-            <!-- Live attendance sessions panel (real Firestore data) -->
+            <!-- Live attendance sessions panel (data from the backend) -->
             <TextView
                 style="@style/Widget.Kstudy.SectionHeader"
                 android:text="Phiên điểm danh đang diễn ra" />

@@ -32,4 +32,4 @@
     public static int i(...);
 }
 # Không cần keep rule riêng cho tầng mạng: JSON đọc bằng org.json (không phản chiếu tên trường),
-# OkHttp, coroutines, ZXing, Firebase tự mang consumer rules.
+# OkHttp, coroutines, ZXing, WorkManager tự mang consumer rules.

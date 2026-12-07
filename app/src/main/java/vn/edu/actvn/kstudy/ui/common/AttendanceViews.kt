@@ -71,7 +71,12 @@ object AttendanceViews {
             item.findViewById<TextView>(R.id.tvLeaveTitle).text = "Ngày ${request.date}"
             tvDate.visibility = View.GONE
         }
-        item.findViewById<TextView>(R.id.tvLeaveReason).text = "Lý do: ${request.reason}"
+        // Ghi chú của giáo viên khi duyệt/từ chối và tên tệp minh chứng (server giữ tệp) hiện cùng lý do
+        val extra = buildString {
+            if (request.reviewNote.isNotBlank()) append("\nGhi chú của giáo viên: ${request.reviewNote}")
+            if (request.attachmentNames.isNotEmpty()) append("\nMinh chứng: ${request.attachmentNames.joinToString(", ")}")
+        }
+        item.findViewById<TextView>(R.id.tvLeaveReason).text = "Lý do: ${request.reason}$extra"
 
         val (textColor, tagColor) = when (request.status) {
             LeaveStatus.APPROVED -> R.color.present to R.color.present_bg

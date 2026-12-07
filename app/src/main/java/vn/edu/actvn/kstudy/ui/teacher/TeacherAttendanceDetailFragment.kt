@@ -4,7 +4,12 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.text.InputFilter
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.Toast
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
@@ -13,8 +18,6 @@ import androidx.recyclerview.widget.RecyclerView
 import vn.edu.actvn.kstudy.R
 import vn.edu.actvn.kstudy.ui.adapter.AttendanceRecordAdapter
 import vn.edu.actvn.kstudy.viewmodel.TeacherViewModel
-import java.text.SimpleDateFormat
-import java.util.*
 
 class TeacherAttendanceDetailFragment : Fragment() {
 
@@ -65,10 +68,11 @@ class TeacherAttendanceDetailFragment : Fragment() {
         val rv = view.findViewById<RecyclerView>(R.id.rvManualAttendance)
         rv.layoutManager = LinearLayoutManager(requireContext())
 
+        // Sửa tay phải kèm lý do; server ghi trạng thái mới + lý do vào audit
         adapter = AttendanceRecordAdapter(emptyList()) { record, newStatus ->
-            val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
-            val timeMarked = if (newStatus == "ABSENT" || newStatus == "EXCUSED") "-" else formatter.format(Date())
-            viewModel.updateRecordStatus(record.id, sessionId, newStatus, timeMarked)
+            askReason(record.studentName) { reason ->
+                viewModel.updateRecordStatus(sessionId, record.studentId, newStatus, reason)
+            }
         }
         rv.adapter = adapter
 
@@ -81,8 +85,43 @@ class TeacherAttendanceDetailFragment : Fragment() {
             adapter.updateList(records)
         }
 
+        viewModel.operationResult.observe(viewLifecycleOwner) { (success, message) ->
+            if (!success) Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+        }
+
         viewModel.loadRecordsForSession(sessionId)
 
         return view
+    }
+
+    private fun askReason(studentName: String, onReason: (String) -> Unit) {
+        val context = requireContext()
+        val input = EditText(context).apply {
+            hint = "Lý do sửa (3-500 ký tự)"
+            filters = arrayOf(InputFilter.LengthFilter(500))
+        }
+        val holder = FrameLayout(context).apply {
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle("Sửa điểm danh: $studentName")
+            .setView(holder)
+            .setPositiveButton("Lưu", null)
+            .setNegativeButton("Hủy", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val reason = input.text.toString().trim()
+                if (reason.length < TeacherViewModel.MIN_REASON) {
+                    input.error = "Lý do cần ít nhất ${TeacherViewModel.MIN_REASON} ký tự"
+                } else {
+                    onReason(reason)
+                    dialog.dismiss()
+                }
+            }
+        }
+        dialog.show()
     }
 }

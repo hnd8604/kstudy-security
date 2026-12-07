@@ -90,36 +90,20 @@ class ChangePasswordDialog(
     }
 }
 
-// The dialog in which an admin gives somebody else a new password
+// Hộp xác nhận đặt lại mật khẩu cho người khác. Không còn ô nhập: server sinh mật khẩu tạm và
+// TemporaryPasswordDialog hiện nó cho admin sau khi đặt lại.
 object ResetPasswordDialog {
 
-    fun show(context: Context, personName: String, onConfirm: (newPassword: String) -> Unit) {
-        val content = LayoutInflater.from(context).inflate(R.layout.dialog_reset_password, null)
-        val tilPassword = content.findViewById<TextInputLayout>(R.id.tilResetPassword)
-        val etPassword = content.findViewById<EditText>(R.id.etResetPassword)
-        // A random suggestion, so that the admin does not fall back on something easy to guess
-        etPassword.setText(PasswordRules.generate())
-
-        val dialog = MaterialAlertDialogBuilder(context)
+    fun show(context: Context, personName: String, onConfirm: () -> Unit) {
+        MaterialAlertDialogBuilder(context)
             .setTitle("Đặt lại mật khẩu")
             .setMessage(
-                "Tài khoản của $personName sẽ đăng nhập bằng mật khẩu mới này, " +
-                    "rồi phải đặt mật khẩu của riêng mình."
+                "Hệ thống sẽ tạo mật khẩu tạm mới cho $personName và hiện ra một lần để bạn chép. " +
+                    "Các phiên đăng nhập hiện tại của tài khoản này bị đăng xuất; chủ tài khoản phải đặt mật khẩu riêng " +
+                    "ở lần đăng nhập kế tiếp."
             )
-            .setView(content)
             .setNegativeButton("Hủy", null)
-            .setPositiveButton("Đặt lại", null)
+            .setPositiveButton("Đặt lại") { _, _ -> onConfirm() }
             .show()
-        FormFields.clearErrorOnEdit(tilPassword)
-        // Set after show() so that a problem keeps the dialog open instead of closing it
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val password = etPassword.text.toString()
-            val problem = PasswordRules.problemWithNew(password)
-            FormFields.setError(tilPassword, problem)
-            if (problem == null) {
-                onConfirm(password)
-                dialog.dismiss()
-            }
-        }
     }
 }

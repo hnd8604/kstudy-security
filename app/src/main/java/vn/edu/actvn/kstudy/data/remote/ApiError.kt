@@ -10,6 +10,8 @@ class ApiError(
     val code: String,
     override val message: String,
     val retryAfterSeconds: Long? = null,
+    // Lý do theo từng trường (VALIDATION_FAILED, IMPORT_CONFLICT dạng "students[3].username"); rỗng với lỗi khác
+    val fields: Map<String, String> = emptyMap(),
 ) : IOException(message) {
     companion object {
         const val NETWORK = "NETWORK"

@@ -38,10 +38,11 @@ class LoginActivity : AppCompatActivity() {
         setContentView(R.layout.activity_login)
 
         viewModel = ViewModelProvider(this)[AuthViewModel::class.java]
-        viewModel.initializeMockData()
 
         // Nobody is signed in on this screen: stop listening for the account that was
         NotificationCenter.stop()
+        // Cũng là đường đăng xuất khi hết phiên: dọn mọi file xuất ra (báo cáo, danh sách tài khoản kèm mật khẩu tạm)
+        vn.edu.actvn.kstudy.ui.common.ReportSharer.clearAll(applicationContext)
 
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
 

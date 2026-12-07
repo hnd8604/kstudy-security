@@ -37,7 +37,7 @@ import java.io.File
 import java.io.IOException
 import java.util.zip.ZipInputStream
 
-// Runs the real "Thống kê & báo cáo" screen on a device, fed by in-memory data instead of Firestore/Gemini
+// Runs the real "Thống kê & báo cáo" screen on a device, fed by in-memory data instead of the backend
 @RunWith(AndroidJUnit4::class)
 class TeacherClassStatsFragmentTest {
 

@@ -7,28 +7,30 @@ import java.util.Calendar
 import java.util.GregorianCalendar
 import java.util.Locale
 
-// A student read from an import file, with the account to create for them
+// Một học sinh đọc từ file import, kèm tài khoản sẽ tạo cho họ
 data class ImportedStudent(
     val username: String,
-    // The first password, which the student has to replace at the first sign-in. Empty when the
-    // file has none: a random one is made when the import is saved (PasswordRules.generate).
+    // Mật khẩu tạm: để TRỐNG khi đọc file (không có cột mật khẩu), do SERVER sinh khi tạo tài khoản và
+    // được điền vào bản trả về của import để admin chép/xuất file Excel. Học sinh phải đổi ở lần đăng nhập đầu.
     val password: String,
-    val student: Student
+    val student: Student,
+    // Dòng của học sinh này trong file (đếm từ 1 như bảng tính), để báo lỗi 409 IMPORT_CONFLICT đúng dòng
+    val line: Int = 0
 )
 
 enum class ImportRowStatus {
-    NEW,      // will be created
-    EXISTING, // the student code is already in the system: nothing to create
-    INVALID   // skipped, `note` says why
+    NEW,      // sẽ được tạo
+    EXISTING, // mã sinh viên đã có trong hệ thống: không tạo gì
+    INVALID   // bị bỏ qua, `note` nói lý do
 }
 
-// One row of the file as the preview shows it
+// Một dòng của file như màn xem trước hiển thị
 data class ImportRow(
-    val line: Int, // row number in the file, counted from 1 as a spreadsheet does
+    val line: Int, // số dòng trong file, đếm từ 1 như bảng tính
     val entry: ImportedStudent,
     val status: ImportRowStatus,
     val note: String = "",
-    val existingId: String = "" // for EXISTING: the account that has this student code
+    val existingId: String = "" // với EXISTING: tài khoản đang có mã sinh viên này
 )
 
 data class ImportPreview(val rows: List<ImportRow>) {
@@ -40,19 +42,21 @@ data class ImportPreview(val rows: List<ImportRow>) {
         get() = rows.count { it.status == ImportRowStatus.INVALID }
 }
 
-// What the system already holds, both in lower case: the user names of every account, and the
-// account id of every student by student code
+// Những gì hệ thống đã có, đều viết thường: tên đăng nhập và email của mọi tài khoản,
+// và id tài khoản của từng học sinh theo mã sinh viên
 data class ExistingAccounts(
     val usernames: Set<String> = emptySet(),
-    val studentIdsByCode: Map<String, String> = emptyMap()
+    val studentIdsByCode: Map<String, String> = emptyMap(),
+    val emails: Set<String> = emptySet()
 )
 
-// Turns the rows of a spreadsheet into students to create, kept free of Android and Firebase
-// so it can be unit tested
+// Biến các dòng của bảng tính thành danh sách học sinh cần tạo; không phụ thuộc Android để test được
 object StudentImport {
 
-    // One import is saved as a single Firestore batch, which takes at most 500 writes
+    // Một file nhập tối đa từng này học sinh; gửi lên server theo lô BATCH_SIZE (hợp đồng: tối đa 200 dòng mỗi lần
+    // và 3 lần import mỗi phút cho mỗi admin, nên 400 dòng = 2 lô)
     const val MAX_STUDENTS = 400
+    const val BATCH_SIZE = 200
 
     const val TEMPLATE_FILE_NAME = "mau_danh_sach_hoc_sinh.xlsx"
 
@@ -64,15 +68,25 @@ object StudentImport {
     const val ALREADY_EXISTS = "Đã có trong hệ thống"
     const val USERNAME_HAS_WHITESPACE = "Tên đăng nhập không được chứa khoảng trắng"
     const val USERNAME_TAKEN = "Tên đăng nhập đã có người dùng"
-    const val INVALID_BIRTH_DATE = "Ngày sinh không hợp lệ (cần dạng ngày/tháng/năm)"
+    const val INVALID_BIRTH_DATE = "Ngày sinh không hợp lệ (cần dạng ngày/tháng/năm, từ năm 1901 đến nay)"
+    const val INVALID_USERNAME = "Tên đăng nhập phải dài 3-50 ký tự, chỉ gồm chữ thường, số, dấu chấm, gạch dưới"
+    const val INVALID_CODE = "Mã sinh viên chỉ gồm chữ và số (tối đa 20 ký tự)"
+    const val INVALID_PHONE = "Số điện thoại không hợp lệ (9-15 chữ số)"
+    const val EMAIL_TAKEN = "Email đã có người dùng"
+    const val NAME_TOO_LONG = "Họ tên quá dài (tối đa 100 ký tự)"
 
-    // The header is looked for at the top of the file only: above it there may be a title
+    // Luật của server (hợp đồng POST /api/admin/users): kiểm trước để báo đúng dòng, server vẫn kiểm lại
+    private val USERNAME_PATTERN = Regex("^[a-z0-9._]{3,50}$")
+    private val CODE_PATTERN = Regex("^[A-Za-z0-9]{1,20}$")
+    private val PHONE_PATTERN = Regex("^\\+?[0-9]{9,15}$")
+
+    // Chỉ tìm dòng tiêu đề ở đầu file: phía trên nó có thể có dòng tiêu đề chung của bảng
     private const val HEADER_SEARCH_ROWS = 30
 
-    // The columns of the file, each with the headers it is recognised by (see `key`)
+    // Các cột của file, mỗi cột kèm các tiêu đề để nhận ra nó (xem `key`)
     private enum class Column(vararg val headers: String) {
         FULL_NAME("hovaten", "hoten", "hovatenhocsinh", "hovatensinhvien", "hotenhocsinh", "hotensinhvien", "tenhocsinh", "tensinhvien", "fullname", "name"),
-        // Class lists often split the name in two columns
+        // Danh sách lớp thường tách tên thành hai cột
         LAST_NAME("hodem", "holot", "hovatendem", "hovadem", "ho", "lastname"),
         FIRST_NAME("ten", "firstname"),
         CODE("masinhvien", "masv", "mssv", "msv", "mahocsinh", "mahs", "mshs", "maso", "masosinhvien", "masohocsinh", "studentcode", "studentid", "code"),
@@ -83,14 +97,14 @@ object StudentImport {
         BIRTH_DATE("ngaysinh", "ngaythangnamsinh", "sinhngay", "dateofbirth", "birthday", "birthdate", "dob"),
         GENDER("gioitinh", "phai", "gender", "sex"),
         ADDRESS("diachi", "noio", "quequan", "address"),
-        USERNAME("tendangnhap", "taikhoan", "tentaikhoan", "username", "user"),
-        PASSWORD("matkhau", "password", "pass")
+        // Không còn cột mật khẩu: server sinh mật khẩu tạm; cột "Mật khẩu" nếu có trong file bị bỏ qua
+        USERNAME("tendangnhap", "taikhoan", "tentaikhoan", "username", "user")
     }
 
     private val COLUMN_BY_HEADER: Map<String, Column> =
         Column.values().flatMap { column -> column.headers.map { it to column } }.toMap()
 
-    // Throws ImportFileException when the file as a whole cannot be used
+    // Ném ImportFileException khi cả file không dùng được
     fun preview(rows: List<List<String>>, existing: ExistingAccounts = ExistingAccounts()): ImportPreview {
         val headerIndex = rows.take(HEADER_SEARCH_ROWS).indexOfFirst { isHeader(columnsOf(it)) }
         if (headerIndex < 0) throw ImportFileException(NO_HEADER)
@@ -99,6 +113,7 @@ object StudentImport {
 
         val lineOfCode = HashMap<String, Int>()
         val lineOfUsername = HashMap<String, Int>()
+        val lineOfEmail = HashMap<String, Int>()
         val result = ArrayList<ImportRow>()
 
         for (index in headerIndex + 1 until rows.size) {
@@ -113,23 +128,23 @@ object StudentImport {
 
             val line = index + 1
             val className = cell(Column.CLASS)
-            val username = cell(Column.USERNAME).ifEmpty { code.lowercase().filterNot { it.isWhitespace() } }
-            // Never derived from the code or the name: anybody who knows those could sign in
-            val password = cell(Column.PASSWORD)
-            val passwordProblem = if (password.isEmpty()) null else PasswordRules.problemWithNew(password)
+            // Server chỉ nhận tên đăng nhập chữ thường: "Admin" trong file được hiểu là "admin"
+            val username = cell(Column.USERNAME).lowercase().ifEmpty { code.lowercase().filterNot { it.isWhitespace() } }
             val email = cell(Column.EMAIL)
+            val phone = normalizePhone(cell(Column.PHONE))
             val birthDate = cell(Column.BIRTH_DATE)
             val normalizedBirthDate = normalizeDate(birthDate)
 
             val entry = ImportedStudent(
                 username = username,
-                password = password,
+                password = "",
+                line = line,
                 student = Student(
                     name = name,
                     studentCode = code,
                     className = className,
                     major = cell(Column.MAJOR),
-                    phone = normalizePhone(cell(Column.PHONE)),
+                    phone = phone,
                     personal = PersonalInfo(
                         email = email,
                         dateOfBirth = normalizedBirthDate ?: birthDate,
@@ -143,6 +158,8 @@ object StudentImport {
             val usernameKey = username.lowercase()
             val firstLineOfCode = if (code.isEmpty()) null else lineOfCode.putIfAbsent(codeKey, line)
             val firstLineOfUsername = if (username.isEmpty()) null else lineOfUsername.putIfAbsent(usernameKey, line)
+            val emailKey = email.lowercase()
+            val firstLineOfEmail = if (email.isEmpty()) null else lineOfEmail.putIfAbsent(emailKey, line)
 
             val missing = listOfNotNull(
                 "họ tên".takeIf { name.isEmpty() },
@@ -153,13 +170,18 @@ object StudentImport {
             val problem = when {
                 missing.isNotEmpty() -> "Thiếu ${missing.joinToString(", ")}"
                 firstLineOfCode != null -> "Trùng mã sinh viên với dòng $firstLineOfCode"
+                !CODE_PATTERN.matches(code) -> INVALID_CODE
+                name.length > 100 -> NAME_TOO_LONG
                 existingId != null -> null
                 username.any { it.isWhitespace() } -> USERNAME_HAS_WHITESPACE
-                passwordProblem != null -> passwordProblem
-                !ProfileRules.isValidEmail(email) -> ProfileRules.INVALID_EMAIL
-                normalizedBirthDate == null -> INVALID_BIRTH_DATE
+                !USERNAME_PATTERN.matches(username) -> INVALID_USERNAME
+                !ProfileRules.isValidEmail(email) || email.length > 254 -> ProfileRules.INVALID_EMAIL
+                phone.isNotEmpty() && !PHONE_PATTERN.matches(phone) -> INVALID_PHONE
+                normalizedBirthDate == null || !isPlausibleBirthDate(normalizedBirthDate) -> INVALID_BIRTH_DATE
                 firstLineOfUsername != null -> "Trùng tên đăng nhập với dòng $firstLineOfUsername"
                 usernameKey in existing.usernames -> USERNAME_TAKEN
+                firstLineOfEmail != null -> "Trùng email với dòng $firstLineOfEmail"
+                emailKey in existing.emails -> EMAIL_TAKEN
                 else -> null
             }
             result.add(
@@ -175,7 +197,18 @@ object StudentImport {
         return ImportPreview(result)
     }
 
-    // An empty workbook to fill in: the list on the first sheet, how to fill it on the second
+    // Năm sinh sau 1900 và trước hôm nay (hợp đồng: ngày sinh trong quá khứ, sau 1900-01-01); chuỗi dạng dd/MM/yyyy hoặc ""
+    private fun isPlausibleBirthDate(date: String): Boolean {
+        if (date.isEmpty()) return true
+        return try {
+            val parsed = java.time.LocalDate.parse(date, java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.US))
+            parsed.isAfter(java.time.LocalDate.of(1900, 1, 1)) && parsed.isBefore(java.time.LocalDate.now())
+        } catch (e: java.time.format.DateTimeParseException) {
+            false
+        }
+    }
+
+    // Một workbook trống để điền: danh sách ở sheet đầu, hướng dẫn điền ở sheet thứ hai
     fun templateSheets(): List<XlsxSheet> {
         val headers = listOf(
             "Họ và tên" to 28, "Mã sinh viên" to 16, "Lớp" to 12, "Ngành" to 24, "Số điện thoại" to 16,
@@ -185,9 +218,10 @@ object StudentImport {
             "Điền mỗi học sinh một dòng ở sheet Danh sách, ngay bên dưới dòng tiêu đề.",
             "Bắt buộc có Họ và tên, Mã sinh viên và Lớp. Các cột còn lại có thể để trống.",
             "Ngày sinh ghi dạng ngày/tháng/năm, ví dụ 15/03/2004. Giới tính ghi Nam, Nữ hoặc Khác.",
-            "Mỗi học sinh được tạo một tài khoản: tên đăng nhập là mã sinh viên viết thường, " +
-                "mật khẩu ban đầu do ứng dụng tạo ngẫu nhiên và hiện ra sau khi nhập.",
-            "Muốn tự đặt tài khoản, thêm hai cột Tên đăng nhập và Mật khẩu (ít nhất 6 ký tự) vào sheet Danh sách.",
+            "Mỗi học sinh được tạo một tài khoản: tên đăng nhập là mã sinh viên viết thường " +
+                "(3-50 ký tự: chữ thường, số, dấu chấm, gạch dưới), mật khẩu tạm do máy chủ tạo ngẫu nhiên " +
+                "và hiện ra một lần sau khi nhập.",
+            "Muốn tự đặt tên đăng nhập, thêm cột Tên đăng nhập vào sheet Danh sách. Không có cột mật khẩu: máy chủ luôn tự tạo.",
             "Học sinh phải đổi mật khẩu ở lần đăng nhập đầu tiên.",
             "Học sinh đã có mã sinh viên trong hệ thống sẽ không bị tạo lại."
         )
@@ -206,8 +240,8 @@ object StudentImport {
         )
     }
 
-    // The accounts an import has just created with their first passwords, for the admin to hand
-    // out. It is the only place those passwords are written down: the database keeps their hash.
+    // Các tài khoản vừa tạo kèm mật khẩu tạm, để admin phát cho học sinh. Đây là nơi duy nhất
+    // các mật khẩu đó được ghi ra: server chỉ giữ bản băm.
     fun accountSheets(accounts: List<ImportedStudent>, createdAt: String): List<XlsxSheet> {
         val headers = listOf(
             "STT" to 6, "Họ và tên" to 28, "Mã sinh viên" to 16, "Lớp" to 12,
@@ -253,7 +287,7 @@ object StudentImport {
         return withoutMarks.filter { it.isLetterOrDigit() }
     }
 
-    // Where each known column is in a row of headers; the first of two columns with the same meaning wins
+    // Vị trí từng cột đã biết trong dòng tiêu đề; hai cột cùng nghĩa thì cột đầu thắng
     private fun columnsOf(row: List<String>): Map<Column, Int> {
         val columns = HashMap<Column, Int>()
         row.forEachIndexed { index, header ->
@@ -265,10 +299,10 @@ object StudentImport {
     private fun isHeader(columns: Map<Column, Int>): Boolean =
         Column.CODE in columns && (Column.FULL_NAME in columns || Column.FIRST_NAME in columns)
 
-    // Cells come with stray spaces and line breaks, most of all when copied from a document
+    // Ô thường có khoảng trắng và ký tự xuống dòng thừa, nhất là khi sao chép từ tài liệu
     private fun String.clean(): String = trim().replace(Regex("\\s+"), " ")
 
-    // A spreadsheet stores "0912345678" typed into a number cell as 912345678
+    // Bảng tính lưu "0912345678" gõ vào ô số thành 912345678
     internal fun normalizePhone(phone: String): String {
         val digits = phone.filterNot { it.isWhitespace() || it == '.' || it == '-' }
         return if (digits.matches(Regex("[1-9]\\d{8}"))) "0$digits" else digits
@@ -281,7 +315,7 @@ object StudentImport {
         else -> "Khác"
     }
 
-    // Returns the date as dd/MM/yyyy, "" for an empty cell and null for a date that does not exist
+    // Trả về ngày dạng dd/MM/yyyy, "" cho ô trống và null cho ngày không tồn tại
     internal fun normalizeDate(date: String): String? {
         if (date.isEmpty()) return ""
         val dayFirst = Regex("(\\d{1,2})[/.\\-](\\d{1,2})[/.\\-](\\d{4})").matchEntire(date)
@@ -292,7 +326,7 @@ object StudentImport {
             else -> return null
         }
         return try {
-            // Not lenient: 31/02 is an error instead of becoming 03/03
+            // Không dễ dãi: 31/02 là lỗi chứ không tự thành 03/03
             GregorianCalendar().apply {
                 isLenient = false
                 clear()

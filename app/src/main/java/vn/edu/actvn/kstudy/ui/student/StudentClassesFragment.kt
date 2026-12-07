@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView
 import vn.edu.actvn.kstudy.R
 import vn.edu.actvn.kstudy.ui.adapter.ClassSelectionAdapter
 import vn.edu.actvn.kstudy.ui.common.ListState
+import vn.edu.actvn.kstudy.ui.common.showErrorsOf
 import vn.edu.actvn.kstudy.viewmodel.StudentViewModel
 
 class StudentClassesFragment : Fragment() {
@@ -44,6 +45,7 @@ class StudentClassesFragment : Fragment() {
         val view = inflater.inflate(R.layout.fragment_student_classes, container, false)
 
         viewModel = ViewModelProvider(this)[StudentViewModel::class.java]
+        showErrorsOf(viewModel)
 
         val tvWelcome = view.findViewById<TextView>(R.id.tvStudentWelcome)
         val tvDetails = view.findViewById<TextView>(R.id.tvStudentSubDetails)

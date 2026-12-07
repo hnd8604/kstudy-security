@@ -5,14 +5,21 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import vn.edu.actvn.kstudy.data.model.*
+import vn.edu.actvn.kstudy.data.remote.ApiError
+import vn.edu.actvn.kstudy.data.remote.userMessage
 import vn.edu.actvn.kstudy.data.repository.AdminRepository
-import vn.edu.actvn.kstudy.util.PasswordRules
+import vn.edu.actvn.kstudy.data.repository.TemporaryCredentials
 import vn.edu.actvn.kstudy.util.ProfileRules
 
+// Mật khẩu tạm do server sinh cho một tài khoản mới hoặc vừa đặt lại, để admin chép một lần.
+// Không có toString/log: mật khẩu chỉ nằm trong bộ nhớ tới khi hộp thoại đóng (clearCredentials).
+class IssuedCredentials(val credentials: TemporaryCredentials, val newAccount: Boolean)
+
 class AdminViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = AdminRepository(application.applicationContext)
+    private val repository = AdminRepository()
 
     private val _teachers = MutableLiveData<List<Teacher>>()
     val teachers: LiveData<List<Teacher>> = _teachers
@@ -38,68 +45,87 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val _operationResult = MutableLiveData<Pair<Boolean, String>>()
     val operationResult: LiveData<Pair<Boolean, String>> = _operationResult
 
+    // Mật khẩu tạm vừa được cấp; màn hình hiện trong hộp thoại FLAG_SECURE rồi gọi clearCredentials
+    private val _credentials = MutableLiveData<IssuedCredentials?>()
+    val credentials: LiveData<IssuedCredentials?> = _credentials
+
+    fun clearCredentials() {
+        _credentials.value = null
+    }
+
+    // Chạy một lần gọi API; lỗi API giữ thông báo tiếng Việt của server (trùng email/mã sinh viên, lớp đang có phiên mở...)
+    private fun run(failure: String, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _operationResult.value = Pair(false, if (e is ApiError) e.userMessage() else failure)
+            }
+        }
+    }
+
+    // Số liệu tổng và các phiên đang mở trong MỘT lần gọi GET /api/admin/stats
     fun loadDashboardStats() {
-        viewModelScope.launch {
-            _stats.value = repository.getSystemStats()
+        run("Không tải được số liệu tổng quan!") {
+            val stats = repository.getStats()
+            _stats.value = mapOf("students" to stats.students, "teachers" to stats.teachers, "classes" to stats.classes)
+            _activeSessions.value = stats.activeSessions
         }
     }
 
-    fun loadActiveSessions() {
-        viewModelScope.launch {
-            _activeSessions.value = repository.getActiveSessionsOverview()
-        }
-    }
-
-    // Reports an email that is not an address; the forms mark it at the field before it gets here
+    // Báo email không đúng dạng địa chỉ; các form đã đánh dấu lỗi ngay ở ô nhập trước khi tới đây
     private fun hasInvalidEmail(personal: PersonalInfo): Boolean {
         val invalid = !ProfileRules.isValidEmail(personal.email)
         if (invalid) _operationResult.value = Pair(false, ProfileRules.INVALID_EMAIL)
         return invalid
     }
 
+    private fun hasInvalidPhone(phone: String): Boolean {
+        val invalid = !ProfileRules.isValidPhone(phone)
+        if (invalid) _operationResult.value = Pair(false, ProfileRules.INVALID_PHONE)
+        return invalid
+    }
+
+    private fun hasInvalidUsername(username: String): Boolean {
+        val invalid = !ProfileRules.isValidUsername(username)
+        if (invalid) _operationResult.value = Pair(false, ProfileRules.INVALID_USERNAME)
+        return invalid
+    }
+
     // --- ACCOUNTS ---
 
-    // personName only appears in the message; the dialog marks a password that breaks the rules
-    // at the field before it gets here
-    fun resetPassword(userId: String, personName: String, newPassword: String) {
-        val problem = PasswordRules.problemWithNew(newPassword)
-        if (problem != null) {
-            _operationResult.value = Pair(false, problem)
-            return
-        }
-        viewModelScope.launch {
-            val ok = repository.resetPassword(userId, newPassword)
-            _operationResult.value = if (ok) {
-                Pair(true, "Đã đặt lại mật khẩu cho $personName!")
-            } else {
-                Pair(false, "Đặt lại mật khẩu thất bại!")
-            }
+    // Server sinh mật khẩu tạm mới (không còn nhập tay); chủ tài khoản phải đổi ở lần đăng nhập sau.
+    // personName chỉ hiện trong thông báo.
+    fun resetPassword(userId: String, personName: String) {
+        run("Đặt lại mật khẩu thất bại!") {
+            _credentials.value = IssuedCredentials(repository.resetPassword(userId, personName), newAccount = false)
+            _operationResult.value = Pair(true, "Đã đặt lại mật khẩu cho $personName!")
         }
     }
 
     // --- TEACHERS ---
 
     fun loadTeachers() {
-        viewModelScope.launch {
+        run("Không tải được danh sách giáo viên!") {
             _teachers.value = repository.getTeachers()
         }
     }
 
-    fun addTeacher(username: String, pass: String, teacher: Teacher) {
-        if (username.isBlank() || pass.isBlank() || teacher.name.isBlank() || teacher.subject.isBlank()) {
+    // Không còn ô mật khẩu: server sinh mật khẩu tạm và trả về trong phản hồi
+    fun addTeacher(username: String, teacher: Teacher) {
+        if (username.isBlank() || teacher.name.isBlank() || teacher.subject.isBlank()) {
             _operationResult.value = Pair(false, "Vui lòng nhập đầy đủ thông tin!")
             return
         }
-        if (hasInvalidEmail(teacher.personal)) return
-        viewModelScope.launch {
-            val ok = repository.addTeacher(username, pass, teacher)
-            if (ok) {
-                loadTeachers()
-                loadDashboardStats()
-                _operationResult.value = Pair(true, "Thêm giáo viên thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Tên tài khoản đã tồn tại hoặc có lỗi!")
-            }
+        if (hasInvalidUsername(username) || hasInvalidEmail(teacher.personal) || hasInvalidPhone(teacher.phone)) return
+        run("Thêm giáo viên thất bại!") {
+            val issued = repository.addTeacher(username, teacher)
+            loadTeachers()
+            loadDashboardStats()
+            _credentials.value = IssuedCredentials(issued, newAccount = true)
+            _operationResult.value = Pair(true, "Thêm giáo viên thành công!")
         }
     }
 
@@ -108,54 +134,46 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             _operationResult.value = Pair(false, "Vui lòng nhập đầy đủ thông tin!")
             return
         }
-        if (hasInvalidEmail(teacher.personal)) return
-        viewModelScope.launch {
-            val ok = repository.updateTeacher(teacher)
-            if (ok) {
-                loadTeachers()
-                _operationResult.value = Pair(true, "Cập nhật thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Cập nhật thất bại!")
-            }
+        if (hasInvalidEmail(teacher.personal) || hasInvalidPhone(teacher.phone)) return
+        run("Cập nhật thất bại!") {
+            repository.updateTeacher(teacher)
+            loadTeachers()
+            _operationResult.value = Pair(true, "Cập nhật thành công!")
         }
     }
 
-    fun deleteTeacher(userId: String) {
-        viewModelScope.launch {
-            val ok = repository.deleteTeacher(userId)
-            if (ok) {
-                loadTeachers()
-                loadDashboardStats()
-                _operationResult.value = Pair(true, "Xóa giáo viên thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Xóa thất bại!")
-            }
+    // "Xóa" giáo viên = khóa tài khoản (giữ lịch sử điểm danh và audit); mở khóa bằng setTeacherEnabled
+    fun deleteTeacher(userId: String) = setTeacherEnabled(userId, false)
+
+    fun setTeacherEnabled(userId: String, enabled: Boolean) {
+        run(if (enabled) "Mở khóa thất bại!" else "Khóa tài khoản thất bại!") {
+            repository.setAccountEnabled(userId, enabled)
+            loadTeachers()
+            loadDashboardStats()
+            _operationResult.value = Pair(true, if (enabled) "Đã mở khóa tài khoản giáo viên!" else "Đã khóa tài khoản giáo viên!")
         }
     }
 
     // --- STUDENTS ---
 
     fun loadStudents() {
-        viewModelScope.launch {
+        run("Không tải được danh sách học sinh!") {
             _students.value = repository.getStudents()
         }
     }
 
-    fun addStudent(username: String, pass: String, student: Student) {
-        if (username.isBlank() || pass.isBlank() || student.name.isBlank() || student.studentCode.isBlank() || student.className.isBlank()) {
+    fun addStudent(username: String, student: Student) {
+        if (username.isBlank() || student.name.isBlank() || student.studentCode.isBlank() || student.className.isBlank()) {
             _operationResult.value = Pair(false, "Vui lòng nhập đầy đủ thông tin!")
             return
         }
-        if (hasInvalidEmail(student.personal)) return
-        viewModelScope.launch {
-            val ok = repository.addStudent(username, pass, student)
-            if (ok) {
-                loadStudents()
-                loadDashboardStats()
-                _operationResult.value = Pair(true, "Thêm học sinh thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Tài khoản hoặc mã số học sinh đã tồn tại!")
-            }
+        if (hasInvalidUsername(username) || hasInvalidEmail(student.personal) || hasInvalidPhone(student.phone)) return
+        run("Thêm học sinh thất bại!") {
+            val issued = repository.addStudent(username, student)
+            loadStudents()
+            loadDashboardStats()
+            _credentials.value = IssuedCredentials(issued, newAccount = true)
+            _operationResult.value = Pair(true, "Thêm học sinh thành công!")
         }
     }
 
@@ -164,40 +182,35 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             _operationResult.value = Pair(false, "Vui lòng nhập đầy đủ thông tin!")
             return
         }
-        if (hasInvalidEmail(student.personal)) return
-        viewModelScope.launch {
-            val ok = repository.updateStudent(student)
-            if (ok) {
-                loadStudents()
-                _operationResult.value = Pair(true, "Cập nhật thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Cập nhật thất bại!")
-            }
+        if (hasInvalidEmail(student.personal) || hasInvalidPhone(student.phone)) return
+        run("Cập nhật thất bại!") {
+            repository.updateStudent(student)
+            loadStudents()
+            _operationResult.value = Pair(true, "Cập nhật thành công!")
         }
     }
 
-    fun deleteStudent(userId: String) {
-        viewModelScope.launch {
-            val ok = repository.deleteStudent(userId)
-            if (ok) {
-                loadStudents()
-                loadDashboardStats()
-                _operationResult.value = Pair(true, "Xóa học sinh thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Xóa thất bại!")
-            }
+    // "Xóa" học sinh = khóa tài khoản (giữ lịch sử điểm danh và audit); mở khóa bằng setStudentEnabled
+    fun deleteStudent(userId: String) = setStudentEnabled(userId, false)
+
+    fun setStudentEnabled(userId: String, enabled: Boolean) {
+        run(if (enabled) "Mở khóa thất bại!" else "Khóa tài khoản thất bại!") {
+            repository.setAccountEnabled(userId, enabled)
+            loadStudents()
+            loadDashboardStats()
+            _operationResult.value = Pair(true, if (enabled) "Đã mở khóa tài khoản học sinh!" else "Đã khóa tài khoản học sinh!")
         }
     }
 
     // --- CLASSES ---
 
     fun loadClasses() {
-        viewModelScope.launch {
+        run("Không tải được danh sách lớp!") {
             _classes.value = repository.getClasses()
         }
     }
 
-    // startDate, endDate: "dd/MM/yyyy", or blank for a class without such a date
+    // startDate, endDate: "dd/MM/yyyy", hoặc để trống nếu lớp không có ngày đó
     fun addClass(
         name: String, academicYear: String, teacherId: String, room: String, schedule: String,
         startDate: String, endDate: String
@@ -206,15 +219,11 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             _operationResult.value = Pair(false, "Vui lòng nhập đầy đủ thông tin!")
             return
         }
-        viewModelScope.launch {
-            val ok = repository.addClass(name, academicYear, teacherId, room, schedule, startDate, endDate)
-            if (ok) {
-                loadClasses()
-                loadDashboardStats()
-                _operationResult.value = Pair(true, "Thêm lớp học thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Thêm thất bại!")
-            }
+        run("Thêm thất bại!") {
+            repository.addClass(name, academicYear, teacherId, room, schedule, startDate, endDate)
+            loadClasses()
+            loadDashboardStats()
+            _operationResult.value = Pair(true, "Thêm lớp học thành công!")
         }
     }
 
@@ -226,62 +235,47 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             _operationResult.value = Pair(false, "Vui lòng nhập đầy đủ thông tin!")
             return
         }
-        viewModelScope.launch {
-            val ok = repository.updateClass(classId, name, academicYear, teacherId, room, schedule, startDate, endDate)
-            if (ok) {
-                loadClasses()
-                _operationResult.value = Pair(true, "Cập nhật lớp học thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Cập nhật thất bại!")
-            }
+        run("Cập nhật thất bại!") {
+            repository.updateClass(classId, name, academicYear, teacherId, room, schedule, startDate, endDate)
+            loadClasses()
+            _operationResult.value = Pair(true, "Cập nhật lớp học thành công!")
         }
     }
 
+    // Xóa mềm ở server (dữ liệu điểm danh giữ lại); lớp đang có phiên mở bị từ chối với thông báo của server
     fun deleteClass(classId: String) {
-        viewModelScope.launch {
-            val ok = repository.deleteClass(classId)
-            if (ok) {
-                loadClasses()
-                loadDashboardStats()
-                _operationResult.value = Pair(true, "Xóa lớp học thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Xóa thất bại!")
-            }
+        run("Xóa thất bại!") {
+            repository.deleteClass(classId)
+            loadClasses()
+            loadDashboardStats()
+            _operationResult.value = Pair(true, "Xóa lớp học thành công!")
         }
     }
 
     // --- ENROLLMENTS ---
 
     fun loadEnrollmentStudents(classId: String) {
-        viewModelScope.launch {
+        run("Không tải được danh sách học sinh của lớp!") {
             _classStudents.value = repository.getStudentsInClass(classId)
             _nonClassStudents.value = repository.getStudentsNotInClass(classId)
         }
     }
 
     fun enrollStudent(classId: String, studentId: String) {
-        viewModelScope.launch {
-            val ok = repository.enrollStudent(classId, studentId)
-            if (ok) {
-                loadEnrollmentStudents(classId)
-                loadClasses()
-                _operationResult.value = Pair(true, "Thêm học sinh vào lớp thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Không thể thêm học sinh!")
-            }
+        run("Không thể thêm học sinh!") {
+            repository.enrollStudent(classId, studentId)
+            loadEnrollmentStudents(classId)
+            loadClasses()
+            _operationResult.value = Pair(true, "Thêm học sinh vào lớp thành công!")
         }
     }
 
     fun unenrollStudent(classId: String, studentId: String) {
-        viewModelScope.launch {
-            val ok = repository.unenrollStudent(classId, studentId)
-            if (ok) {
-                loadEnrollmentStudents(classId)
-                loadClasses()
-                _operationResult.value = Pair(true, "Xóa học sinh khỏi lớp thành công!")
-            } else {
-                _operationResult.value = Pair(false, "Không thể xóa học sinh!")
-            }
+        run("Không thể xóa học sinh!") {
+            repository.unenrollStudent(classId, studentId)
+            loadEnrollmentStudents(classId)
+            loadClasses()
+            _operationResult.value = Pair(true, "Xóa học sinh khỏi lớp thành công!")
         }
     }
 }

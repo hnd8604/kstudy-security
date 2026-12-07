@@ -164,61 +164,60 @@ class AiPromptBuilderTest {
         assertEquals("Hệ thống chưa có lớp học nào.", AiPromptBuilder.adminData(emptyList()))
     }
 
-    // --- Instructions ---
+    // --- Context and message (system instruction do server cố định) ---
 
     @Test
-    fun chatSystemInstruction_describesUserRulesAndData() {
-        val instruction = AiPromptBuilder.chatSystemInstruction(
+    fun chatContext_describesUserRulesAndData() {
+        val context = AiPromptBuilder.chatContext(
             role = Role.STUDENT,
             userName = "Lê Minh Châu",
             today = "Chủ Nhật, 11/10/2026",
             data = "DỮ-LIỆU-MẪU"
         )
 
-        assertTrue(instruction.contains("học sinh Lê Minh Châu"))
-        assertTrue(instruction.contains("Hôm nay là Chủ Nhật, 11/10/2026"))
-        assertTrue(instruction.contains("vắng quá 20% số buổi"))
-        assertTrue(instruction.contains("vắng quá 10% là mức cảnh báo"))
-        assertTrue(instruction.contains("\"Có phép\" là buổi vắng có đơn xin nghỉ đã được giáo viên duyệt"))
-        assertTrue(instruction.contains("không tự bịa số liệu"))
-        assertTrue(instruction.contains("không dùng Markdown"))
-        assertTrue(instruction.endsWith("DỮ LIỆU ĐIỂM DANH:\nDỮ-LIỆU-MẪU"))
+        assertTrue(context.contains("học sinh Lê Minh Châu"))
+        assertTrue(context.contains("Hôm nay là Chủ Nhật, 11/10/2026"))
+        assertTrue(context.contains("Vắng quá 20% số buổi"))
+        assertTrue(context.contains("vắng quá 10% là mức cảnh báo"))
+        assertTrue(context.contains("\"Có phép\" là buổi vắng có đơn xin nghỉ đã được giáo viên duyệt"))
+        assertTrue(context.endsWith("DỮ LIỆU ĐIỂM DANH:\nDỮ-LIỆU-MẪU"))
     }
 
     @Test
-    fun chatSystemInstruction_namesTheRole() {
-        fun instruction(role: Role) = AiPromptBuilder.chatSystemInstruction(role, "An", "hôm nay", "x")
+    fun chatContext_namesTheRole() {
+        fun context(role: Role) = AiPromptBuilder.chatContext(role, "An", "hôm nay", "x")
 
-        assertTrue(instruction(Role.TEACHER).contains("giáo viên An"))
-        assertTrue(instruction(Role.ADMIN).contains("quản trị viên An"))
-        assertTrue(instruction(Role.STUDENT).contains("học sinh An"))
+        assertTrue(context(Role.TEACHER).contains("giáo viên An"))
+        assertTrue(context(Role.ADMIN).contains("quản trị viên An"))
+        assertTrue(context(Role.STUDENT).contains("học sinh An"))
     }
 
     @Test
-    fun chatSystemInstruction_blankName_doesNotLeaveAGap() {
-        val instruction = AiPromptBuilder.chatSystemInstruction(Role.TEACHER, " ", "hôm nay", "x")
+    fun chatContext_blankName_doesNotLeaveAGap() {
+        val context = AiPromptBuilder.chatContext(Role.TEACHER, " ", "hôm nay", "x")
 
-        assertTrue(instruction.contains("giáo viên (chưa rõ tên)"))
+        assertTrue(context.contains("giáo viên (chưa rõ tên)"))
     }
 
     @Test
-    fun classAnalysisPrompt_asksForThreePartsAndIncludesTheClassData() {
-        val prompt = AiPromptBuilder.classAnalysisPrompt(AttendanceAnalyzer.analyzeClass(TestData.sampleClass()))
+    fun classAnalysisContext_includesTheClassDataAndTheRule() {
+        val context = AiPromptBuilder.classAnalysisContext(AttendanceAnalyzer.analyzeClass(TestData.sampleClass()))
 
-        assertTrue(prompt.contains("1. Tổng quan"))
-        assertTrue(prompt.contains("2. Học sinh cần lưu ý"))
-        assertTrue(prompt.contains("3. Đề xuất"))
-        assertTrue(prompt.contains("Lớp \"Toán cao cấp A1\""))
-        assertTrue(prompt.contains("SV003 Học sinh 3: có mặt 2, muộn 1, vắng 2"))
-        assertTrue(prompt.contains("Tổng hợp cả lớp: có mặt 10, muộn 2, vắng 3, tỷ lệ đi học 80%."))
+        assertTrue(context.contains("Vắng quá 20% số buổi"))
+        assertTrue(context.contains("Lớp \"Toán cao cấp A1\""))
+        assertTrue(context.contains("SV003 Học sinh 3: có mặt 2, muộn 1, vắng 2"))
+        assertTrue(context.contains("Tổng hợp cả lớp: có mặt 10, muộn 2, vắng 3, tỷ lệ đi học 80%."))
     }
 
     @Test
-    fun classAnalysisInstruction_statesTheAttendanceRule() {
-        val instruction = AiPromptBuilder.classAnalysisInstruction()
+    fun classAnalysisMessage_asksForThreePartsAndFitsTheMessageLimit() {
+        val message = AiPromptBuilder.classAnalysisMessage()
 
-        assertTrue(instruction.contains("vắng quá 20% số buổi"))
-        assertTrue(instruction.contains("không dùng Markdown"))
+        assertTrue(message.contains("1. Tổng quan"))
+        assertTrue(message.contains("2. Học sinh cần lưu ý"))
+        assertTrue(message.contains("3. Đề xuất"))
+        assertTrue(message.contains("không dùng Markdown"))
+        assertTrue("server từ chối câu hỏi dài hơn 1000 ký tự", message.length <= vn.edu.actvn.kstudy.data.ai.AiLimits.MAX_MESSAGE)
     }
 
     // --- cleanReply ---

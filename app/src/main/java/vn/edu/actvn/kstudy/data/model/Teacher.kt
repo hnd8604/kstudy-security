@@ -9,5 +9,7 @@ data class Teacher(
     val avatarUrl: String = "",
     val department: String = "",
     val degree: String = "",
-    val personal: PersonalInfo = PersonalInfo()
+    val personal: PersonalInfo = PersonalInfo(),
+    // false: tài khoản đã bị admin khóa ("xóa" = khóa, lịch sử điểm danh được giữ lại)
+    val enabled: Boolean = true
 )

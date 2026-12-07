@@ -81,7 +81,6 @@ class AdminDashboardFragment : Fragment() {
         }
 
         viewModel.loadDashboardStats()
-        viewModel.loadActiveSessions()
         statsViewModel.loadSystemOverview()
 
         return view

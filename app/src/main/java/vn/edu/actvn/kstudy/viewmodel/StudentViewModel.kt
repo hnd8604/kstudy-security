@@ -14,20 +14,16 @@ import vn.edu.actvn.kstudy.data.remote.userMessage
 import vn.edu.actvn.kstudy.data.repository.ApiAuthRepository
 import vn.edu.actvn.kstudy.data.repository.CheckInRepository
 import vn.edu.actvn.kstudy.data.repository.LeaveRequestRepository
-import vn.edu.actvn.kstudy.data.repository.NotificationRepository
 import vn.edu.actvn.kstudy.data.repository.StudentRepository
-import vn.edu.actvn.kstudy.data.repository.notificationScope
 import vn.edu.actvn.kstudy.security.DeviceIntegrity
 import vn.edu.actvn.kstudy.util.CheckInPayload
 import vn.edu.actvn.kstudy.util.LeaveRequestRules
-import vn.edu.actvn.kstudy.util.NotificationRules
 
 class StudentViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = StudentRepository(application.applicationContext)
+    private val repository = StudentRepository()
     private val auth = ApiAuthRepository()
     private val checkIns = CheckInRepository(application.applicationContext)
     private val leaveRepository = LeaveRequestRepository()
-    private val notifications = NotificationRepository()
 
     private val _student = MutableLiveData<Student?>()
     val student: LiveData<Student?> = _student
@@ -44,7 +40,7 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
     private val _attendanceResult = MutableLiveData<Pair<Boolean, String>?>()
     val attendanceResult: LiveData<Pair<Boolean, String>?> = _attendanceResult
 
-    // True while a scan is being checked (code, device, position)
+    // True khi một lần quét đang được kiểm (mã, thiết bị, vị trí)
     private val _checkingIn = MutableLiveData(false)
     val checkingIn: LiveData<Boolean> = _checkingIn
 
@@ -54,8 +50,28 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
     private val _leaveResult = MutableLiveData<Pair<Boolean, String>?>()
     val leaveResult: LiveData<Pair<Boolean, String>?> = _leaveResult
 
-    fun loadStudent(userId: String) {
+    // Lỗi tải dữ liệu (mất mạng, phiên hết hạn...) để màn hình báo; màn hình gọi clearErrorMessage sau khi hiện
+    private val _errorMessage = MutableLiveData<String?>()
+    val errorMessage: LiveData<String?> = _errorMessage
+
+    fun clearErrorMessage() {
+        _errorMessage.value = null
+    }
+
+    private fun launchSafely(failure: String, block: suspend () -> Unit) {
         viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _errorMessage.value = if (e is ApiError) e.userMessage() else failure
+            }
+        }
+    }
+
+    fun loadStudent(userId: String) {
+        launchSafely("Không tải được thông tin học sinh!") {
             val s = repository.getStudentByUserId(userId)
             _student.value = s
             if (s != null) {
@@ -65,7 +81,7 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun loadClasses(studentId: String) {
-        viewModelScope.launch {
+        launchSafely("Không tải được danh sách lớp!") {
             val list = repository.getClassesForStudent(studentId)
             _classes.value = list
 
@@ -78,7 +94,7 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun loadHistory(studentId: String, classId: String) {
-        viewModelScope.launch {
+        launchSafely("Không tải được lịch sử điểm danh!") {
             _history.value = repository.getAttendanceHistoryForStudentInClass(studentId, classId)
         }
     }
@@ -133,39 +149,27 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _leaveResult.value = Pair(false, "Không tải được đơn xin nghỉ!")
+                _leaveResult.value = Pair(false, if (e is ApiError) e.userMessage() else "Không tải được đơn xin nghỉ!")
             }
         }
     }
 
+    // Gửi đơn cho một ngày của lớp. Id sinh viên lấy từ token ở server; server báo cho giảng viên của lớp.
     fun submitLeaveRequest(studentId: String, classId: String, date: String, reason: String) {
         viewModelScope.launch {
             _leaveResult.value = try {
                 val existing = leaveRepository.getForStudent(studentId, classId)
                 val problem = LeaveRequestRules.problemWith(date, reason, existing)
-                val student = if (problem == null) repository.getStudentByUserId(studentId) else null
-                when {
-                    problem != null -> Pair(false, problem)
-                    student == null -> Pair(false, "Lỗi tải thông tin học sinh!")
-                    else -> {
-                        val request = LeaveRequest(
-                            classId = classId,
-                            studentId = studentId,
-                            studentName = student.name,
-                            studentCode = student.studentCode,
-                            date = date,
-                            reason = reason.trim(),
-                            createdAt = System.currentTimeMillis()
-                        )
-                        leaveRepository.submit(request)
-                        notifyTeacher(request)
-                        Pair(true, "Đã gửi đơn xin nghỉ, chờ giáo viên duyệt.")
-                    }
+                if (problem != null) {
+                    Pair(false, problem)
+                } else {
+                    leaveRepository.submit(LeaveRequest(classId = classId, studentId = studentId, date = date, reason = reason.trim()))
+                    Pair(true, "Đã gửi đơn xin nghỉ, chờ giáo viên duyệt.")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Pair(false, "Không gửi được đơn xin nghỉ. Vui lòng thử lại!")
+                Pair(false, if (e is ApiError) e.userMessage() else "Không gửi được đơn xin nghỉ. Vui lòng thử lại!")
             }
             loadLeaveRequests(studentId, classId)
         }
@@ -173,23 +177,5 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearLeaveResult() {
         _leaveResult.value = null
-    }
-
-    // Lets the teacher of the class know there is a request to decide. The request has been
-    // sent either way: this runs afterwards and never fails it.
-    private fun notifyTeacher(request: LeaveRequest) {
-        notificationScope.launch {
-            try {
-                val courseClass = repository.getClassesForStudent(request.studentId)
-                    .firstOrNull { it.id == request.classId } ?: return@launch
-                val notification = NotificationRules.leaveSubmitted(request, courseClass, System.currentTimeMillis())
-                    ?: return@launch
-                notifications.sendQuietly(listOf(notification))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Only the notification is missing
-            }
-        }
     }
 }

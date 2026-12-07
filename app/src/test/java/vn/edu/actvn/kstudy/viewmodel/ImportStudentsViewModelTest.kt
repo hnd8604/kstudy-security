@@ -42,8 +42,6 @@ class ImportStudentsViewModelTest {
             CourseClass(id = "c1", name = "Toán cao cấp A1")
         )
     )
-    // Predictable stand-ins for the random first passwords
-    private var passwordsMade = 0
     private val importTime: Date = Calendar.getInstance().apply {
         clear()
         set(2026, Calendar.OCTOBER, 14, 11, 30)
@@ -51,7 +49,6 @@ class ImportStudentsViewModelTest {
     private val viewModel = ImportStudentsViewModel(
         store,
         worker = mainDispatcherRule.dispatcher,
-        newPassword = { "matkhau${++passwordsMade}" },
         now = { importTime }
     )
 
@@ -246,18 +243,19 @@ class ImportStudentsViewModelTest {
     // --- First passwords ---
 
     @Test
-    fun importStudents_givesEveryNewAccountAPasswordOfItsOwn() = runTest(mainDispatcherRule.dispatcher) {
+    fun importStudents_showsTheTemporaryPasswordsTheServerMade() = runTest(mainDispatcherRule.dispatcher) {
         open()
         advanceUntilIdle()
 
         viewModel.importStudents(classId = null)
         advanceUntilIdle()
 
-        val saved = store.imports.single().students
-        assertEquals(listOf("matkhau1", "matkhau2"), saved.map { it.password })
-        assertTrue("never the student code", saved.none { it.password == it.username })
+        // Mật khẩu tạm do SERVER sinh: app gửi đi tài khoản chưa có mật khẩu rồi hiện đúng cái server trả về
+        val sent = store.imports.single().students
+        assertTrue("the app sends no password", sent.all { it.password.isEmpty() })
         val result = viewModel.finished.value!!
-        assertEquals("what is shown once is what was saved", saved, result.accounts)
+        assertEquals(listOf("matkhau1", "matkhau2"), result.accounts.map { it.password })
+        assertTrue("never the student code", result.accounts.none { it.password == it.username })
     }
 
     @Test
@@ -266,18 +264,20 @@ class ImportStudentsViewModelTest {
         advanceUntilIdle()
 
         assertTrue(preview().preview.newStudents.all { it.password.isEmpty() })
-        assertEquals(0, passwordsMade)
+        assertEquals(0, store.passwordsMade)
     }
 
     @Test
-    fun importStudents_passwordFromTheFile_isKept() = runTest(mainDispatcherRule.dispatcher) {
+    fun importStudents_passwordColumnInTheFile_isIgnored() = runTest(mainDispatcherRule.dispatcher) {
         open("Họ và tên,Mã sinh viên,Lớp,Mật khẩu\nNguyễn Văn An,AT180101,AT18A,Rieng@2026\nTrần Thị Bình,AT180102,AT18A,")
         advanceUntilIdle()
 
         viewModel.importStudents(classId = null)
         advanceUntilIdle()
 
-        assertEquals(listOf("Rieng@2026", "matkhau1"), store.imports.single().students.map { it.password })
+        // Mật khẩu trong file không bao giờ được gửi đi; server sinh mật khẩu tạm
+        assertTrue(store.imports.single().students.all { it.password.isEmpty() })
+        assertEquals(listOf("matkhau1", "matkhau2"), viewModel.finished.value!!.accounts.map { it.password })
     }
 
     @Test
@@ -316,7 +316,7 @@ class ImportStudentsViewModelTest {
     }
 
     @Test
-    fun importStudents_failedSave_throwsTheUnsavedPasswordsAway() = runTest(mainDispatcherRule.dispatcher) {
+    fun importStudents_failedSave_showsNoPasswordsAndRetryGetsNewOnes() = runTest(mainDispatcherRule.dispatcher) {
         open()
         advanceUntilIdle()
         store.failure = IOException("no network")
@@ -327,7 +327,8 @@ class ImportStudentsViewModelTest {
         viewModel.importStudents(classId = null)
         advanceUntilIdle()
 
-        assertEquals(listOf("matkhau3", "matkhau4"), store.imports.single().students.map { it.password })
+        // Lần lưu hỏng không trả mật khẩu nào; lần thử lại nhận mật khẩu mới của server
+        assertEquals(listOf("matkhau1", "matkhau2"), viewModel.finished.value!!.accounts.map { it.password })
     }
 
     @Test

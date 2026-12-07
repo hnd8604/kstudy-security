@@ -6,9 +6,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.launch
 import vn.edu.actvn.kstudy.R
 import vn.edu.actvn.kstudy.data.notification.NotificationCenter
 import vn.edu.actvn.kstudy.ui.adapter.NotificationAdapter
@@ -36,10 +38,13 @@ class NotificationsFragment : Fragment() {
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Xóa tất cả thông báo")
                 .setMessage("Các thông báo đã xóa không xem lại được.")
-                .setPositiveButton("Xóa") { _, _ -> NotificationCenter.clearAll() }
+                .setPositiveButton("Xóa") { _, _ -> NotificationCenter.clearAll(requireContext()) }
                 .setNegativeButton("Hủy", null)
                 .show()
         }
+
+        // Màn thông báo đang mở: hỏi server định kỳ để thông báo mới hiện ngay (nền đã có WorkManager mỗi 15 phút)
+        NotificationCenter.pollWhileVisible(viewLifecycleOwner, requireContext())
 
         NotificationCenter.notifications.observe(viewLifecycleOwner) { notifications ->
             adapter.updateList(notifications)
@@ -52,7 +57,7 @@ class NotificationsFragment : Fragment() {
 
     override fun onDestroyView() {
         // Read only once the user leaves, so the dots of what was new stay while they look
-        NotificationCenter.markAllRead()
+        NotificationCenter.markShownRead(requireContext())
         super.onDestroyView()
     }
 }
@@ -64,6 +69,10 @@ object NotificationBell {
     fun bind(fragment: Fragment, root: View, containerId: Int) {
         val bell = root.findViewById<View>(R.id.btnNotifications)
         val badge = root.findViewById<TextView>(R.id.tvNotificationBadge)
+
+        // Mở màn là lấy thông báo mới nhất một lần để số trên chuông đúng
+        val appContext = fragment.requireContext().applicationContext
+        fragment.viewLifecycleOwner.lifecycleScope.launch { NotificationCenter.refresh(appContext) }
 
         NotificationCenter.notifications.observe(fragment.viewLifecycleOwner) { notifications ->
             val unread = notifications.count { !it.read }

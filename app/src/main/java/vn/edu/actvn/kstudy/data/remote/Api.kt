@@ -1,6 +1,7 @@
 package vn.edu.actvn.kstudy.data.remote
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import vn.edu.actvn.kstudy.R
 import vn.edu.actvn.kstudy.security.SecureTokenStore
 
@@ -18,6 +19,12 @@ object Api {
     // Ném ApiError NOT_CONFIGURED nếu thiếu CA/pin: lỗi hiện ra trên màn hình, app không crash
     fun client(): ApiClient = instance ?: synchronized(this) {
         instance ?: create().also { instance = it }
+    }
+
+    // Chỉ dùng trong test: trỏ client dùng chung vào MockWebServer (null để xóa)
+    @VisibleForTesting
+    internal fun installClientForTest(client: ApiClient?) {
+        instance = client
     }
 
     private fun create(): ApiClient {

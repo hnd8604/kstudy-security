@@ -53,7 +53,9 @@ class StudentAdapter(
             onAction: ((Student) -> Unit)?,
             actionLabel: String?
         ) {
-            tvName.text = student.name
+            // Tài khoản bị khóa (thay cho xóa) hiện rõ, nút "Xóa" đổi thành "Mở khóa"
+            tvName.text = if (student.enabled) student.name else "${student.name} (Đã khóa)"
+            btnDelete.text = if (student.enabled) "Khóa" else "Mở khóa"
             tvCode.text = "Mã: ${student.studentCode}"
             tvClass.text = "Lớp: ${student.className}"
             tvPhone.text = "SĐT: ${student.phone.ifBlank { "N/A" }}"

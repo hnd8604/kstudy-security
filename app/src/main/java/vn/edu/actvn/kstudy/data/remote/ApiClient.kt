@@ -7,8 +7,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONException
@@ -21,6 +23,9 @@ interface TokenStore {
     fun saveRefreshToken(token: String)
     fun clear()
 }
+
+// Một tệp đính kèm trong yêu cầu multipart (nội dung đã đọc vào bộ nhớ, tối đa vài MB)
+class FilePart(val fileName: String, val contentType: String, val bytes: ByteArray)
 
 // Gọi REST API của backend. Access token chỉ giữ trong bộ nhớ; refresh token nằm trong TokenStore.
 //  - Không gửi Authorization tới login/refresh/logout (api-contract).
@@ -51,7 +56,7 @@ class ApiClient(
     // Đăng nhập: endpoint công khai, lưu cặp token trong phản hồi
     suspend fun login(username: String, password: String): JSONObject = withContext(Dispatchers.IO) {
         val body = JSONObject().put("username", username).put("password", password)
-        val json = JSONObject(execute("POST", "auth/login", body, null).use { read(it) })
+        val json = JSONObject(execute("POST", "auth/login", jsonBody("POST", body), null).use { read(it) })
         authMutex.withLock {
             val previous = store.refreshToken()
             applyTokens(json, newSession = true)
@@ -62,8 +67,21 @@ class ApiClient(
     }
 
     suspend fun get(path: String): String = authed("GET", path, null)
-    suspend fun post(path: String, body: JSONObject? = null): String = authed("POST", path, body)
-    suspend fun put(path: String, body: JSONObject): String = authed("PUT", path, body)
+    suspend fun post(path: String, body: JSONObject? = null): String = authed("POST", path, jsonBody("POST", body))
+    suspend fun put(path: String, body: JSONObject): String = authed("PUT", path, jsonBody("PUT", body))
+    suspend fun delete(path: String): String = authed("DELETE", path, null)
+
+    // Gửi multipart/form-data: một phần `data` (JSON) cùng các tệp `files` (đơn xin nghỉ có minh chứng).
+    // Thân dựng từ mảng byte nên OkHttp biết độ dài và luôn gửi Content-Length (server từ chối chunked: 411),
+    // đồng thời gửi lại được khi phải làm mới token sau 401.
+    suspend fun postMultipart(path: String, data: JSONObject, files: List<FilePart> = emptyList()): String {
+        val builder = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("data", null, data.toString().toRequestBody(JSON))
+        for (file in files) {
+            builder.addFormDataPart("files", file.fileName, file.bytes.toRequestBody(file.contentType.toMediaType()))
+        }
+        return authed("POST", path, builder.build())
+    }
 
     // Đổi mật khẩu trả cặp token MỚI và server thu hồi mọi refresh token cũ. Gọi TRONG authMutex: không có refresh nào
     // dùng token cũ chen vào giữa (server sẽ coi là dùng lại token, thu hồi luôn cặp mới và ghi audit REFRESH_TOKEN_REUSED giả).
@@ -74,7 +92,7 @@ class ApiClient(
             val json = authMutex.withLock {
                 if (epoch != startEpoch) throw ApiError.sessionExpired()
                 val before = store.refreshToken() ?: throw ApiError.sessionExpired()
-                execute("POST", path, body, token).use { resp ->
+                execute("POST", path, jsonBody("POST", body), token).use { resp ->
                     if (resp.code == 401) return@withLock null
                     JSONObject(read(resp)).also {
                         if (!applyTokens(it, expectedRefresh = before)) throw ApiError.sessionExpired()
@@ -112,12 +130,12 @@ class ApiClient(
 
     private fun sendLogout(refreshToken: String) {
         try {
-            execute("POST", "auth/logout", JSONObject().put("refreshToken", refreshToken), null).close()
+            execute("POST", "auth/logout", jsonBody("POST", JSONObject().put("refreshToken", refreshToken)), null).close()
         } catch (_: IOException) {
         }
     }
 
-    private suspend fun authed(method: String, path: String, body: JSONObject?): String = withContext(Dispatchers.IO) {
+    private suspend fun authed(method: String, path: String, body: RequestBody?): String = withContext(Dispatchers.IO) {
         val (startEpoch, current) = snapshot()
         val token = current ?: refresh(null, startEpoch)
         val first = execute(method, path, body, token)
@@ -147,7 +165,7 @@ class ApiClient(
         if (epoch != startEpoch) throw ApiError.sessionExpired()
         accessToken?.let { if (it != failed) return@withLock it }
         val refresh = store.refreshToken() ?: throw ApiError.sessionExpired()
-        execute("POST", "auth/refresh", JSONObject().put("refreshToken", refresh), null).use { resp ->
+        execute("POST", "auth/refresh", jsonBody("POST", JSONObject().put("refreshToken", refresh)), null).use { resp ->
             if (resp.code == 400 || resp.code == 401) {
                 // Refresh token hết hạn/bị thu hồi: phải đăng nhập lại (nếu trong lúc chờ chưa có lần đăng nhập mới)
                 synchronized(tokenLock) {
@@ -183,14 +201,15 @@ class ApiClient(
         return true
     }
 
-    private fun execute(method: String, path: String, body: JSONObject?, token: String?): Response {
+    // Thân JSON dạng byte nên OkHttp luôn gửi Content-Length (server từ chối chunked: 411)
+    private fun jsonBody(method: String, body: JSONObject?): RequestBody? = when {
+        body != null -> body.toString().toRequestBody(JSON)
+        method == "POST" -> ByteArray(0).toRequestBody(JSON)
+        else -> null
+    }
+
+    private fun execute(method: String, path: String, requestBody: RequestBody?, token: String?): Response {
         require(!path.startsWith("/") && !path.contains("..")) { "Đường dẫn API không hợp lệ" }
-        // Thân JSON dạng byte nên OkHttp luôn gửi Content-Length (server từ chối chunked: 411)
-        val requestBody = when {
-            body != null -> body.toString().toRequestBody(JSON)
-            method == "POST" -> ByteArray(0).toRequestBody(JSON)
-            else -> null
-        }
         val request = Request.Builder()
             .url(base.resolve(path) ?: throw IllegalArgumentException("Đường dẫn API không hợp lệ"))
             .method(method, requestBody)
@@ -235,7 +254,18 @@ class ApiClient(
                 status >= 500 -> "Máy chủ đang gặp sự cố, vui lòng thử lại sau"
                 else -> "Yêu cầu không hợp lệ (mã $status)"
             }
-            return ApiError(status, code, message, retryAfter)
+            return ApiError(status, code, message, retryAfter, fieldsOf(parsed))
+        }
+
+        // "fields" chỉ có ở VALIDATION_FAILED / IMPORT_CONFLICT: tên trường -> lý do (giới hạn độ dài để không phình bộ nhớ)
+        private fun fieldsOf(parsed: JSONObject?): Map<String, String> {
+            val o = parsed?.optJSONObject("fields") ?: return emptyMap()
+            val result = LinkedHashMap<String, String>()
+            for (key in o.keys()) {
+                if (result.size >= 400) break
+                result[key.take(100)] = o.optString(key).take(300)
+            }
+            return result
         }
 
         private fun defaultCode(status: Int) = when (status) {

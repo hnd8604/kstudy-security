@@ -5,39 +5,41 @@ import vn.edu.actvn.kstudy.data.model.ClassAttendanceData
 import vn.edu.actvn.kstudy.data.model.CourseClass
 import vn.edu.actvn.kstudy.data.model.Role
 
-// Builds the text sent to the AI model. The model only knows what is written here,
-// so every number it may quote has to come from Firestore through AttendanceAnalyzer.
+// Dựng phần `context` (DỮ LIỆU điểm danh dạng văn bản) gửi tới POST /api/ai/chat. System instruction
+// (vai trò trợ lý, tiếng Việt, chỉ dựa vào dữ liệu, không bịa số liệu) do SERVER cố định; app chỉ cung cấp dữ liệu
+// và các quy định chuyên cần như dữ kiện. Mọi con số trích dẫn phải đến từ AttendanceAnalyzer.
+// Độ dài được AiLimits.fitContext cắt về tối đa 16000 ký tự (và cả thân yêu cầu ≤60 KB) khi gửi.
 object AiPromptBuilder {
 
     private const val EXCUSED_RULE =
         "\"Có phép\" là buổi vắng có đơn xin nghỉ đã được giáo viên duyệt: không tính là đi học, " +
             "nhưng cũng không tính vào số buổi \"vắng\" dùng để xét cảnh báo và cấm thi."
 
-    fun chatSystemInstruction(role: Role, userName: String, today: String, data: String): String {
+    // Quy định chuyên cần dưới dạng dữ kiện để mô hình quote đúng
+    private fun rules(): String = """
+QUY ĐỊNH CHUYÊN CẦN:
+- Vắng quá ${AttendanceAnalyzer.BAN_THRESHOLD_PERCENT}% số buổi đã học của một lớp thì có nguy cơ bị cấm thi; vắng quá ${AttendanceAnalyzer.WARNING_THRESHOLD_PERCENT}% là mức cảnh báo. Đi muộn vẫn được tính là có đi học.
+- $EXCUSED_RULE
+- Số liệu chỉ tính các buổi đã chốt (phiên điểm danh đã đóng).
+""".trim()
+
+    fun chatContext(role: Role, userName: String, today: String, data: String): String {
         val roleLabel = when (role) {
             Role.ADMIN -> "quản trị viên"
             Role.TEACHER -> "giáo viên"
             Role.STUDENT -> "học sinh"
         }
         return """
-Bạn là "Trợ lý Kstudy", trợ lý AI trong ứng dụng điểm danh Kstudy.
-Người đang trò chuyện với bạn là $roleLabel ${userName.ifBlank { "(chưa rõ tên)" }}. Hôm nay là $today.
+Người đang trò chuyện: $roleLabel ${userName.ifBlank { "(chưa rõ tên)" }}. Hôm nay là $today.
 
-QUY TẮC:
-- Chỉ trả lời dựa trên phần DỮ LIỆU ĐIỂM DANH bên dưới. Nếu dữ liệu không có thông tin cần thiết thì nói rõ là chưa có dữ liệu, tuyệt đối không tự bịa số liệu.
-- Trả lời bằng tiếng Việt, ngắn gọn, thân thiện và nêu con số cụ thể khi có.
-- Chỉ dùng văn bản thuần, không dùng Markdown (không dùng dấu **, dấu #, bảng). Khi cần liệt kê thì gạch đầu dòng bằng dấu "-".
-- Quy định chuyên cần: vắng quá ${AttendanceAnalyzer.BAN_THRESHOLD_PERCENT}% số buổi đã học của một lớp thì có nguy cơ bị cấm thi; vắng quá ${AttendanceAnalyzer.WARNING_THRESHOLD_PERCENT}% là mức cảnh báo. Đi muộn vẫn được tính là có đi học.
-- $EXCUSED_RULE
-- Số liệu chỉ tính các buổi đã chốt (phiên điểm danh đã đóng).
-- Nếu câu hỏi không liên quan đến việc học, lịch học hay điểm danh thì lịch sự từ chối và gợi ý người dùng hỏi về chuyên cần.
+${rules()}
 
 DỮ LIỆU ĐIỂM DANH:
 $data
 """.trim()
     }
 
-    // Only this student's own records are included, never the classmates'
+    // Chỉ gồm bản ghi của chính học sinh này, không bao giờ có của bạn cùng lớp
     fun studentData(studentId: String, classes: List<ClassAttendanceData>): String {
         if (classes.isEmpty()) return "Học sinh chưa được xếp vào lớp học nào."
         val stats = AttendanceAnalyzer.analyzeStudent(studentId, classes)
@@ -94,24 +96,22 @@ $data
         return sb.toString().trim()
     }
 
-    fun classAnalysisInstruction(): String = """
-Bạn là trợ lý phân tích chuyên cần của ứng dụng điểm danh Kstudy, hỗ trợ giáo viên.
-- Chỉ dùng số liệu trong dữ liệu được cung cấp, không tự bịa số liệu.
-- Viết bằng tiếng Việt, văn bản thuần, không dùng Markdown (không dùng dấu **, dấu #, bảng).
-- Quy định: vắng quá ${AttendanceAnalyzer.BAN_THRESHOLD_PERCENT}% số buổi thì có nguy cơ bị cấm thi; vắng quá ${AttendanceAnalyzer.WARNING_THRESHOLD_PERCENT}% là mức cảnh báo. Đi muộn vẫn tính là có đi học.
-- $EXCUSED_RULE
-""".trim()
+    // Phân tích một lớp: dữ liệu đi vào context, yêu cầu (ngắn, dưới 1000 ký tự) là message
+    fun classAnalysisContext(report: ClassReport): String = """
+${rules()}
 
-    fun classAnalysisPrompt(report: ClassReport): String = """
-Hãy nhận xét tình hình chuyên cần của lớp dưới đây, tối đa khoảng 150 từ, gồm đúng 3 phần:
-1. Tổng quan: tỷ lệ đi học chung và xu hướng qua các buổi.
-2. Học sinh cần lưu ý: nêu tên, mã và số buổi vắng (nếu không có thì nói là không có).
-3. Đề xuất: 2 đến 3 việc giáo viên nên làm.
-
+DỮ LIỆU ĐIỂM DANH:
 ${classDetail(report, includeTeacher = false)}
 """.trim()
 
-    // The chat bubbles are plain TextViews, so strip the Markdown a model may still produce
+    fun classAnalysisMessage(): String = """
+Hãy nhận xét tình hình chuyên cần của lớp trong dữ liệu, tối đa khoảng 150 từ, văn bản thuần không dùng Markdown, gồm đúng 3 phần:
+1. Tổng quan: tỷ lệ đi học chung và xu hướng qua các buổi.
+2. Học sinh cần lưu ý: nêu tên, mã và số buổi vắng (nếu không có thì nói là không có).
+3. Đề xuất: 2 đến 3 việc giáo viên nên làm.
+""".trim()
+
+    // Bong bóng chat là TextView thường nên phải gỡ Markdown mà mô hình vẫn có thể sinh ra
     fun cleanReply(text: String): String {
         return text
             .replace("**", "")

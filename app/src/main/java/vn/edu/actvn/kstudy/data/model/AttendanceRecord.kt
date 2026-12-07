@@ -8,5 +8,5 @@ data class AttendanceRecord(
     val studentCode: String = "",
     val status: String = "", // "PRESENT", "LATE", "ABSENT", "EXCUSED"
     val timeMarked: String = "",
-    val deviceId: String = "" // phone the student scanned with; empty when marked by the teacher
+    val method: String = "" // QR / PIN / MANUAL... (server quyết định, app chỉ hiển thị); rỗng khi chưa điểm danh
 )

@@ -10,19 +10,39 @@ import vn.edu.actvn.kstudy.util.AttendanceReportBuilder
 import vn.edu.actvn.kstudy.viewmodel.ExportedReport
 import java.io.File
 
-// Saves an exported Excel report in the app cache and hands it to other apps through FileProvider,
-// which needs no storage permission.
+// Lưu file Excel đã xuất vào cache của app và đưa cho app khác qua FileProvider (không cần quyền lưu trữ).
 object ReportSharer {
 
-    fun save(context: Context, report: ExportedReport): Uri {
-        val directory = File(context.cacheDir, "reports")
+    private const val REPORTS_DIR = "reports"
+
+    // Thư mục riêng cho file chứa mật khẩu tạm (khác thư mục báo cáo để xóa riêng và xóa ngay khi xong việc)
+    private const val CREDENTIALS_DIR = "credentials"
+
+    fun save(context: Context, report: ExportedReport): Uri = write(context, REPORTS_DIR, report)
+
+    // File danh sách tài khoản có MẬT KHẨU TẠM: chỉ ghi ra đĩa khi admin bấm "Chia sẻ", và phải được xóa
+    // bằng deleteCredentials khi đóng hộp thoại kết quả (cũng xóa khi đăng xuất, xem clearAll).
+    fun saveCredentials(context: Context, report: ExportedReport): Uri = write(context, CREDENTIALS_DIR, report)
+
+    fun deleteCredentials(context: Context) {
+        File(context.cacheDir, CREDENTIALS_DIR).deleteRecursively()
+    }
+
+    // Đăng xuất: không để lại file nào của người dùng trước (báo cáo điểm danh, danh sách tài khoản)
+    fun clearAll(context: Context) {
+        File(context.cacheDir, CREDENTIALS_DIR).deleteRecursively()
+        File(context.cacheDir, REPORTS_DIR).deleteRecursively()
+    }
+
+    private fun write(context: Context, directoryName: String, report: ExportedReport): Uri {
+        val directory = File(context.cacheDir, directoryName)
         directory.mkdirs()
         val file = File(directory, report.fileName)
         file.writeBytes(report.bytes)
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
-    // Returns false when no app on the device can open .xlsx files
+    // Trả về false khi máy không có app nào mở được file .xlsx
     fun open(context: Context, uri: Uri): Boolean {
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, AttendanceReportBuilder.MIME_TYPE)
@@ -41,7 +61,7 @@ object ReportSharer {
             type = AttendanceReportBuilder.MIME_TYPE
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, subject)
-            // The chooser preview needs the grant through ClipData as well
+            // Phần xem trước của hộp chọn app cũng cần quyền đọc qua ClipData
             clipData = ClipData.newRawUri(subject, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }

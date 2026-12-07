@@ -13,6 +13,7 @@ import androidx.lifecycle.ViewModelProvider
 import vn.edu.actvn.kstudy.R
 import vn.edu.actvn.kstudy.data.location.DeviceLocation
 import vn.edu.actvn.kstudy.security.SecureScreen
+import vn.edu.actvn.kstudy.ui.common.showErrorsOf
 import vn.edu.actvn.kstudy.viewmodel.StudentViewModel
 
 class StudentScanFragment : Fragment() {
@@ -68,6 +69,7 @@ class StudentScanFragment : Fragment() {
         val view = inflater.inflate(R.layout.fragment_student_scan, container, false)
 
         viewModel = ViewModelProvider(this)[StudentViewModel::class.java]
+        showErrorsOf(viewModel)
 
         val etCode = view.findViewById<EditText>(R.id.etScanCode)
         val btnSubmit = view.findViewById<Button>(R.id.btnSubmitScanCode)

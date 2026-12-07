@@ -1,345 +1,181 @@
 package vn.edu.actvn.kstudy.data.repository
 
-import android.content.Context
-import com.google.android.gms.tasks.Tasks
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import vn.edu.actvn.kstudy.data.model.*
+import org.json.JSONArray
+import org.json.JSONObject
+import vn.edu.actvn.kstudy.data.model.CourseClass
+import vn.edu.actvn.kstudy.data.model.Role
+import vn.edu.actvn.kstudy.data.model.Student
+import vn.edu.actvn.kstudy.data.model.Teacher
+import vn.edu.actvn.kstudy.data.remote.Api
+import vn.edu.actvn.kstudy.data.remote.ApiClass
+import vn.edu.actvn.kstudy.data.remote.ApiCreatedUser
+import vn.edu.actvn.kstudy.data.remote.ApiStats
+import vn.edu.actvn.kstudy.data.remote.ApiStudentSummary
+import vn.edu.actvn.kstudy.data.remote.ApiUser
+import vn.edu.actvn.kstudy.data.remote.mapObjects
+import vn.edu.actvn.kstudy.util.ApiDates
 
-class AdminRepository(private val context: Context) {
-    private val firestore = FirebaseFirestore.getInstance()
+// Tài khoản vừa tạo hoặc vừa đặt lại mật khẩu: mật khẩu tạm do SERVER sinh, chỉ hiện một lần cho admin chép.
+// Không có toString để mật khẩu không lọt vào log/thông báo lỗi.
+class TemporaryCredentials(val username: String, val fullName: String, val temporaryPassword: String)
 
-    private suspend fun <T> await(task: com.google.android.gms.tasks.Task<T>): T = withContext(Dispatchers.IO) {
-        Tasks.await(task)
-    }
+// Số liệu dashboard admin (GET /api/admin/stats). activeSessions: (tên lớp, ngày giờ mở phiên)
+class AdminStats(val students: Int, val teachers: Int, val classes: Int, val activeSessions: List<Pair<String, String>>)
+
+// Quản trị người dùng và lớp học qua backend. Mọi hàm ném ApiError (thông báo tiếng Việt của server,
+// ví dụ trùng email/mã sinh viên, lớp đang có phiên mở) thay vì trả false.
+class AdminRepository {
 
     // --- ACCOUNTS ---
 
-    // Gives a student or a teacher who forgot their password a new one; the old one is not needed.
-    // The admin knows the new one, so its owner has to replace it at the next sign-in.
-    suspend fun resetPassword(userId: String, newPassword: String): Boolean {
-        return try {
-            // BCrypt is slow on purpose: keep it off the main thread
-            val hashedPassword = withContext(Dispatchers.Default) {
-                org.mindrot.jbcrypt.BCrypt.hashpw(newPassword, org.mindrot.jbcrypt.BCrypt.gensalt())
-            }
-            await(
-                firestore.collection("users").document(userId).update(
-                    mapOf("passwordHash" to hashedPassword, MUST_CHANGE_PASSWORD to true)
-                )
-            )
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            false
-        }
+    // Server sinh mật khẩu tạm mới và bắt chủ tài khoản đổi ở lần đăng nhập sau; mật khẩu cũ không cần biết
+    suspend fun resetPassword(userId: String, fullName: String): TemporaryCredentials {
+        val json = JSONObject(Api.client().post("admin/users/${apiId(userId)}/reset-password"))
+        // Phản hồi chỉ có temporaryPassword: tên đăng nhập lấy từ danh sách đã có ở màn hình
+        return TemporaryCredentials("", fullName, json.getString("temporaryPassword"))
     }
 
-    // --- TEACHER CRUD ---
-
-    suspend fun getTeachers(): List<Teacher> {
-        val querySnapshot = await(
-            firestore.collection("users")
-                .whereEqualTo("role", Role.TEACHER.name)
-                .get()
-        )
-        val list = mutableListOf<Teacher>()
-        for (doc in querySnapshot.documents) {
-            list.add(doc.toTeacher())
-        }
-        return list
+    // Khóa hoặc mở khóa: "xóa" người dùng trên app = enabled=false (giữ lịch sử điểm danh và audit)
+    suspend fun setAccountEnabled(userId: String, enabled: Boolean) {
+        Api.client().put("admin/users/${apiId(userId)}/enabled", JSONObject().put("enabled", enabled))
     }
 
-    suspend fun addTeacher(username: String, pass: String, teacher: Teacher): Boolean {
-        return try {
-            val hashedPassword = org.mindrot.jbcrypt.BCrypt.hashpw(pass, org.mindrot.jbcrypt.BCrypt.gensalt())
-            val data = teacher.toFields() + mapOf(
-                "username" to username,
-                "passwordHash" to hashedPassword,
-                // Chosen by the admin: the teacher replaces it at the first sign-in
-                MUST_CHANGE_PASSWORD to true,
-                "role" to Role.TEACHER.name,
-                "avatarUrl" to "teacher_placeholder"
-            )
-            await(firestore.collection("users").add(data))
-            true
-        } catch (e: Exception) {
-            false
-        }
+    // --- GIÁO VIÊN ---
+
+    suspend fun getTeachers(): List<Teacher> = users(Role.TEACHER).map { it.toTeacher() }
+
+    suspend fun addTeacher(username: String, teacher: Teacher): TemporaryCredentials {
+        val body = JSONObject()
+            .put("username", username.trim())
+            .put("role", Role.TEACHER.name)
+            .put("fullName", teacher.name.trim())
+            .putPersonal(teacher.phone, teacher.personal)
+            .putNullable("department", teacher.department)
+            .putNullable("degree", teacher.degree)
+            .putNullable("subject", teacher.subject)
+        return created(Api.client().post("admin/users", body))
     }
 
-    suspend fun updateTeacher(teacher: Teacher): Boolean {
-        return try {
-            await(firestore.collection("users").document(teacher.userId).update(teacher.toFields()))
-            true
-        } catch (e: Exception) {
-            false
-        }
+    suspend fun updateTeacher(teacher: Teacher) {
+        val body = JSONObject()
+            .put("fullName", teacher.name.trim())
+            .putPersonal(teacher.phone, teacher.personal)
+            .putNullable("department", teacher.department)
+            .putNullable("degree", teacher.degree)
+            .putNullable("subject", teacher.subject)
+        Api.client().put("admin/users/${apiId(teacher.userId)}", body)
     }
 
-    suspend fun deleteTeacher(userId: String): Boolean {
-        return try {
-            await(firestore.collection("users").document(userId).delete())
-            true
-        } catch (e: Exception) {
-            false
-        }
+    suspend fun deleteTeacher(userId: String) = setAccountEnabled(userId, false)
+
+    // --- HỌC SINH ---
+
+    suspend fun getStudents(): List<Student> = users(Role.STUDENT).map { it.toStudent() }
+
+    suspend fun addStudent(username: String, student: Student): TemporaryCredentials {
+        val body = JSONObject()
+            .put("username", username.trim())
+            .put("role", Role.STUDENT.name)
+            .put("fullName", student.name.trim())
+            .putNullable("studentCode", student.studentCode)
+            .putPersonal(student.phone, student.personal)
+            .putNullable("major", student.major)
+            .putNullable("className", student.className)
+        return created(Api.client().post("admin/users", body))
     }
 
-    // --- STUDENT CRUD ---
-
-    suspend fun getStudents(): List<Student> {
-        val querySnapshot = await(
-            firestore.collection("users")
-                .whereEqualTo("role", Role.STUDENT.name)
-                .get()
-        )
-        val list = mutableListOf<Student>()
-        for (doc in querySnapshot.documents) {
-            list.add(doc.toStudent())
-        }
-        return list
+    suspend fun updateStudent(student: Student) {
+        val body = JSONObject()
+            .put("fullName", student.name.trim())
+            .putNullable("studentCode", student.studentCode)
+            .putPersonal(student.phone, student.personal)
+            .putNullable("major", student.major)
+            .putNullable("className", student.className)
+        Api.client().put("admin/users/${apiId(student.userId)}", body)
     }
 
-    suspend fun addStudent(username: String, pass: String, student: Student): Boolean {
-        return try {
-            val hashedPassword = org.mindrot.jbcrypt.BCrypt.hashpw(pass, org.mindrot.jbcrypt.BCrypt.gensalt())
-            val data = student.toFields() + mapOf(
-                "username" to username,
-                "passwordHash" to hashedPassword,
-                // Chosen by the admin: the student replaces it at the first sign-in
-                MUST_CHANGE_PASSWORD to true,
-                "role" to Role.STUDENT.name,
-                "avatarUrl" to "student_placeholder"
-            )
-            await(firestore.collection("users").add(data))
-            true
-        } catch (e: Exception) {
-            false
-        }
-    }
+    suspend fun deleteStudent(userId: String) = setAccountEnabled(userId, false)
 
-    suspend fun updateStudent(student: Student): Boolean {
-        return try {
-            await(firestore.collection("users").document(student.userId).update(student.toFields()))
-            true
-        } catch (e: Exception) {
-            false
-        }
-    }
+    // --- LỚP HỌC ---
 
-    suspend fun deleteStudent(userId: String): Boolean {
-        return try {
-            await(firestore.collection("users").document(userId).delete())
-            true
-        } catch (e: Exception) {
-            false
-        }
-    }
+    suspend fun getClasses(): List<CourseClass> =
+        JSONArray(Api.client().get("classes")).mapObjects(ApiClass::from).map { it.toCourseClass() }
 
-    // --- CLASS CRUD ---
-
-    suspend fun getClasses(): List<CourseClass> {
-        val querySnapshot = await(firestore.collection("classes").get())
-        val list = mutableListOf<CourseClass>()
-        for (doc in querySnapshot.documents) {
-            val studentIds = doc.get("studentIds") as? List<*>
-            val total = studentIds?.size ?: 0
-            list.add(
-                CourseClass(
-                    id = doc.id,
-                    name = doc.getString("name") ?: "",
-                    academicYear = doc.getString("academicYear") ?: "",
-                    teacherId = doc.getString("teacherId") ?: "",
-                    room = doc.getString("room") ?: "",
-                    schedule = doc.getString("schedule") ?: "",
-                    startDate = doc.getString("startDate") ?: "",
-                    endDate = doc.getString("endDate") ?: "",
-                    totalStudents = total
-                )
-            )
-        }
-        return list
-    }
-
+    // startDate, endDate: "dd/MM/yyyy" hoặc rỗng (lớp không có ngày bắt đầu/kết thúc)
     suspend fun addClass(
         name: String, academicYear: String, teacherId: String, room: String, schedule: String,
         startDate: String, endDate: String
-    ): Boolean {
-        return try {
-            // Get teacher name
-            val teacherDoc = await(firestore.collection("users").document(teacherId).get())
-            val teacherName = teacherDoc.getString("fullName") ?: "Giáo viên"
-            val data = mapOf(
-                "name" to name,
-                "academicYear" to academicYear,
-                "teacherId" to teacherId,
-                "teacherName" to teacherName,
-                "room" to room,
-                "schedule" to schedule,
-                "startDate" to startDate,
-                "endDate" to endDate,
-                "studentIds" to emptyList<String>()
-            )
-            await(firestore.collection("classes").add(data))
-            true
-        } catch (e: Exception) {
-            false
-        }
+    ) {
+        Api.client().post("admin/classes", classBody(name, academicYear, teacherId, room, schedule, startDate, endDate))
     }
 
     suspend fun updateClass(
         classId: String, name: String, academicYear: String, teacherId: String, room: String, schedule: String,
         startDate: String, endDate: String
-    ): Boolean {
-        return try {
-            val teacherDoc = await(firestore.collection("users").document(teacherId).get())
-            val teacherName = teacherDoc.getString("fullName") ?: "Giáo viên"
-            await(
-                firestore.collection("classes").document(classId).update(
-                    mapOf(
-                        "name" to name,
-                        "academicYear" to academicYear,
-                        "teacherId" to teacherId,
-                        "teacherName" to teacherName,
-                        "room" to room,
-                        "schedule" to schedule,
-                        "startDate" to startDate,
-                        "endDate" to endDate
-                    )
-                )
-            )
-            true
-        } catch (e: Exception) {
-            false
-        }
+    ) {
+        Api.client().put(
+            "admin/classes/${apiId(classId)}",
+            classBody(name, academicYear, teacherId, room, schedule, startDate, endDate)
+        )
     }
 
-    suspend fun deleteClass(classId: String): Boolean {
-        return try {
-            await(firestore.collection("classes").document(classId).delete())
-            true
-        } catch (e: Exception) {
-            false
-        }
+    // Xóa mềm ở server: dữ liệu điểm danh cũ được giữ; lớp đang có phiên mở thì 409 SESSION_OPEN
+    suspend fun deleteClass(classId: String) {
+        Api.client().delete("admin/classes/${apiId(classId)}")
     }
 
     // --- ENROLLMENTS ---
 
-    suspend fun getStudentsInClass(classId: String): List<Student> {
-        val classDoc = await(firestore.collection("classes").document(classId).get())
-        val studentIds = classDoc.get("studentIds") as? List<*> ?: return emptyList()
-        val list = mutableListOf<Student>()
-        for (sid in studentIds) {
-            val studentIdStr = sid.toString()
-            val doc = await(firestore.collection("users").document(studentIdStr).get())
-            if (doc.exists()) {
-                list.add(doc.toStudent())
-            }
-        }
-        return list
-    }
+    suspend fun getStudentsInClass(classId: String): List<Student> =
+        JSONArray(Api.client().get("classes/${apiId(classId)}/students")).mapObjects(ApiStudentSummary::from).map { it.toStudent() }
 
+    // Sinh viên đang hoạt động chưa có trong lớp
     suspend fun getStudentsNotInClass(classId: String): List<Student> {
-        val classDoc = await(firestore.collection("classes").document(classId).get())
-        val enrolledIds = (classDoc.get("studentIds") as? List<*>)?.map { it.toString() } ?: emptyList()
-        
-        val querySnapshot = await(
-            firestore.collection("users")
-                .whereEqualTo("role", Role.STUDENT.name)
-                .get()
+        val enrolled = getStudentsInClass(classId).map { it.id }.toSet()
+        return getStudents().filter { it.enabled && it.id !in enrolled }
+    }
+
+    suspend fun enrollStudent(classId: String, studentId: String) {
+        Api.client().post(
+            "admin/classes/${apiId(classId)}/members",
+            JSONObject().put("studentIds", JSONArray().put(apiId(studentId)))
         )
-        val list = mutableListOf<Student>()
-        for (doc in querySnapshot.documents) {
-            if (!enrolledIds.contains(doc.id)) {
-                list.add(doc.toStudent())
-            }
-        }
-        return list
     }
 
-    suspend fun enrollStudent(classId: String, studentId: String): Boolean {
-        return try {
-            await(
-                firestore.collection("classes").document(classId).update(
-                    "studentIds", FieldValue.arrayUnion(studentId)
-                )
-            )
-            true
-        } catch (e: Exception) {
-            false
-        }
+    suspend fun unenrollStudent(classId: String, studentId: String) {
+        Api.client().delete("admin/classes/${apiId(classId)}/members/${apiId(studentId)}")
     }
 
-    suspend fun unenrollStudent(classId: String, studentId: String): Boolean {
-        return try {
-            await(
-                firestore.collection("classes").document(classId).update(
-                    "studentIds", FieldValue.arrayRemove(studentId)
-                )
-            )
-            true
-        } catch (e: Exception) {
-            false
-        }
+    // --- SỐ LIỆU HỆ THỐNG ---
+
+    // Một lần gọi cho cả số liệu tổng và các phiên đang mở
+    suspend fun getStats(): AdminStats {
+        val stats = ApiStats.from(JSONObject(Api.client().get("admin/stats")))
+        return AdminStats(
+            stats.students, stats.teachers, stats.classes,
+            stats.activeSessions.map { it.className.ifBlank { "Lớp học" } to ApiDates.sessionDate(it.openedAt) }
+        )
     }
 
-    // --- SYSTEM STATS ---
+    // Tỷ lệ đi học trên bảng điều khiển lấy từ StatsViewModel.loadSystemOverview()
 
-    suspend fun getSystemStats(): Map<String, Any> {
-        val stats = mutableMapOf<String, Any>()
-        try {
-            // Count students
-            val studentsSnapshot = await(
-                firestore.collection("users")
-                    .whereEqualTo("role", Role.STUDENT.name)
-                    .get()
-            )
-            stats["students"] = studentsSnapshot.size()
+    private suspend fun users(role: Role): List<ApiUser> =
+        JSONArray(Api.client().get("admin/users?role=${role.name}")).mapObjects(ApiUser::from)
 
-            // Count teachers
-            val teachersSnapshot = await(
-                firestore.collection("users")
-                    .whereEqualTo("role", Role.TEACHER.name)
-                    .get()
-            )
-            stats["teachers"] = teachersSnapshot.size()
-
-            // Count classes
-            val classesSnapshot = await(firestore.collection("classes").get())
-            stats["classes"] = classesSnapshot.size()
-
-            // The attendance rate of the dashboard comes from StatsViewModel.loadSystemOverview()
-        } catch (e: Exception) {
-            e.printStackTrace()
-            stats["students"] = 0
-            stats["teachers"] = 0
-            stats["classes"] = 0
-        }
-        return stats
+    private fun created(json: String): TemporaryCredentials {
+        val result = ApiCreatedUser.from(JSONObject(json))
+        return TemporaryCredentials(result.user.username, result.user.fullName, result.temporaryPassword)
     }
 
-    // Real-time overview of classes currently taking attendance, for the dashboard
-    suspend fun getActiveSessionsOverview(): List<Pair<String, String>> {
-        val list = mutableListOf<Pair<String, String>>()
-        try {
-            val sessionsSnapshot = await(
-                firestore.collection("sessions").whereEqualTo("isActive", true).get()
-            )
-            for (doc in sessionsSnapshot.documents) {
-                val classId = doc.getString("classId") ?: continue
-                val classDoc = await(firestore.collection("classes").document(classId).get())
-                val className = classDoc.getString("name") ?: "Lớp học"
-                val date = doc.getString("date") ?: ""
-                list.add(Pair(className, date))
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-        return list
-    }
+    private fun classBody(
+        name: String, academicYear: String, teacherId: String, room: String, schedule: String,
+        startDate: String, endDate: String
+    ): JSONObject = JSONObject()
+        .put("name", name.trim())
+        .put("academicYear", academicYear.trim())
+        .put("teacherId", apiId(teacherId))
+        .putNullable("room", room)
+        .put("schedule", schedule.trim())
+        .putNullable("startDate", ApiDates.appDateToIso(startDate))
+        .putNullable("endDate", ApiDates.appDateToIso(endDate))
 }
