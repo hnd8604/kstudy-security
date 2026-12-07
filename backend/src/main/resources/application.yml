@@ -146,6 +146,17 @@ app:
     max-past-days: 30
     max-future-days: 60
     max-session-age-days: 30
+  ai:
+    # Trợ lý AI (bước 15). Khóa rỗng = tắt (503 AI_DISABLED). Khóa chỉ gửi trong header x-goog-api-key, không bao giờ trong URL hay log.
+    # APP_GEMINI_MODEL rỗng cũng dùng model mặc định (AiService).
+    api-key: ${APP_GEMINI_API_KEY:}
+    model: ${APP_GEMINI_MODEL:gemini-3.5-flash}
+    base-url: https://generativelanguage.googleapis.com
+    timeout: 20s
+    max-concurrent: 16
+    # Token suy nghĩ của mô hình tính vào trần này; đừng đặt thấp (câu trả lời sẽ rỗng). max-response-bytes: trần đọc thân phản hồi Gemini.
+    max-output-tokens: 8192
+    max-response-bytes: 2000000
   seed:
     enabled: ${APP_SEED_ENABLED:false}
     password: ${APP_SEED_PASSWORD:}

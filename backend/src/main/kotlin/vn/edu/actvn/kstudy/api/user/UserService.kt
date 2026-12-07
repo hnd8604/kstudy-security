@@ -12,6 +12,7 @@ import vn.edu.actvn.kstudy.api.common.ApiException
 import vn.edu.actvn.kstudy.api.crypto.CryptoService
 import vn.edu.actvn.kstudy.api.crypto.Randoms
 import vn.edu.actvn.kstudy.api.security.AuthUser
+import vn.edu.actvn.kstudy.api.user.dto.AdminUpdateUserRequest
 import vn.edu.actvn.kstudy.api.user.dto.CreateUserRequest
 import vn.edu.actvn.kstudy.api.user.dto.CreatedUserResponse
 import vn.edu.actvn.kstudy.api.user.dto.TemporaryPasswordResponse
@@ -43,12 +44,22 @@ class UserService(
             val owner = users.findByEmailLookup(lookup)
             if (owner != null && owner.id != entity.id) throw ApiException.conflict("EMAIL_TAKEN", "Email đã được dùng cho tài khoản khác")
         }
-        entity.fullName = req.fullName.trim()
-        entity.email = email
-        entity.emailLookup = lookup
-        entity.phone = req.phone?.ifBlank { null }
-        // Chỉ ghi tên trường đã sửa, không ghi giá trị: audit log không nên chứa thông tin cá nhân
-        audit.log(AuditAction.PROFILE_UPDATED, "USER", entity.id, mapOf("fields" to listOf("fullName", "email", "phone")))
+        // Chỉ sửa và ghi audit các trường THẬT SỰ đổi (so sánh email qua chỉ mục mù); không đổi gì thì không ghi audit. Audit chỉ có tên trường, không có giá trị:
+        // không để thông tin cá nhân vào nhật ký. Bước 15: giới tính, ngày sinh, địa chỉ (PUT: bỏ trống = xóa). Trường học vụ KHÔNG sửa được ở đây (chỉ admin).
+        val changed = mutableListOf<String>()
+        fun <T> set(field: String, old: T, new: T, apply: (T) -> Unit) {
+            if (old != new) {
+                apply(new)
+                changed += field
+            }
+        }
+        set("fullName", entity.fullName, req.fullName.trim()) { entity.fullName = it }
+        set("email", entity.emailLookup, lookup) { entity.emailLookup = it; entity.email = email }
+        set("phone", entity.phone, req.phone?.ifBlank { null }) { entity.phone = it }
+        set("gender", entity.gender, req.gender) { entity.gender = it }
+        set("dateOfBirth", entity.dateOfBirth, req.dateOfBirth) { entity.dateOfBirth = it }
+        set("address", entity.address, req.address?.trim()?.ifBlank { null }) { entity.address = it }
+        if (changed.isNotEmpty()) audit.log(AuditAction.PROFILE_UPDATED, "USER", entity.id, mapOf("fields" to changed))
         return UserResponse.from(entity)
     }
 
@@ -94,12 +105,65 @@ class UserService(
             this.email = email
             this.emailLookup = lookup
             this.phone = req.phone
+            this.gender = req.gender
+            this.dateOfBirth = req.dateOfBirth
+            this.address = req.address?.trim()?.ifBlank { null }
+            this.major = req.major?.trim()?.ifBlank { null }
+            this.className = req.className?.trim()?.ifBlank { null }
+            this.department = req.department?.trim()?.ifBlank { null }
+            this.degree = req.degree?.trim()?.ifBlank { null }
+            this.subject = req.subject?.trim()?.ifBlank { null }
             this.mustChangePassword = true
             this.createdAt = clock.instant()
         }
         users.save(user)
         audit.log(AuditAction.USER_CREATED, "USER", user.id, mapOf("username" to user.username, "role" to user.role.name))
         return CreatedUserResponse(UserResponse.from(user), temporaryPassword)
+    }
+
+    // Admin sửa hồ sơ người khác (PUT /api/admin/users/{id}). Thay thế toàn bộ trường hồ sơ; KHÔNG đổi username, role, mật khẩu, trạng thái.
+    // Dùng khóa lạc quan @Version của User như sửa hồ sơ của chính người dùng (admin gặp 409 UPDATE_CONFLICT nếu người dùng vừa sửa cùng lúc: tải lại rồi lưu lại).
+    // Audit USER_UPDATED chỉ ghi TÊN các trường đã đổi, không ghi giá trị cá nhân.
+    @Transactional
+    fun adminUpdate(id: Long, req: AdminUpdateUserRequest): UserResponse {
+        val entity = load(id)
+        val code = req.studentCode?.trim()?.ifBlank { null }
+        if (entity.role == Role.STUDENT) {
+            if (code == null) throw ApiException.badRequest("STUDENT_CODE_REQUIRED", "Sinh viên phải có mã sinh viên")
+            val owner = users.findByStudentCode(code)
+            if (owner != null && owner.id != entity.id) throw ApiException.conflict("DUPLICATE_STUDENT_CODE", "Mã sinh viên đã tồn tại")
+        } else if (code != null) {
+            throw ApiException.validation(mapOf("studentCode" to "Chỉ tài khoản sinh viên mới có mã sinh viên"))
+        }
+        val email = req.email?.trim()?.lowercase()?.ifBlank { null }
+        val lookup = email?.let(crypto::blindIndex)
+        if (lookup != null) {
+            val owner = users.findByEmailLookup(lookup)
+            if (owner != null && owner.id != entity.id) throw ApiException.conflict("DUPLICATE_EMAIL", "Email đã được dùng cho tài khoản khác")
+        }
+
+        val changed = mutableListOf<String>()
+        fun <T> set(field: String, old: T, new: T, apply: (T) -> Unit) {
+            if (old != new) {
+                apply(new)
+                changed += field
+            }
+        }
+        fun text(value: String?) = value?.trim()?.ifBlank { null }
+        set("fullName", entity.fullName, req.fullName.trim()) { entity.fullName = it }
+        set("studentCode", entity.studentCode, code) { entity.studentCode = it }
+        set("email", entity.emailLookup, lookup) { entity.emailLookup = it; entity.email = email }
+        set("phone", entity.phone, req.phone?.ifBlank { null }) { entity.phone = it }
+        set("gender", entity.gender, req.gender) { entity.gender = it }
+        set("dateOfBirth", entity.dateOfBirth, req.dateOfBirth) { entity.dateOfBirth = it }
+        set("address", entity.address, text(req.address)) { entity.address = it }
+        set("major", entity.major, text(req.major)) { entity.major = it }
+        set("className", entity.className, text(req.className)) { entity.className = it }
+        set("department", entity.department, text(req.department)) { entity.department = it }
+        set("degree", entity.degree, text(req.degree)) { entity.degree = it }
+        set("subject", entity.subject, text(req.subject)) { entity.subject = it }
+        if (changed.isNotEmpty()) audit.log(AuditAction.USER_UPDATED, "USER", entity.id, mapOf("fields" to changed))
+        return UserResponse.from(entity)
     }
 
     // bcrypt chạy TRƯỚC transaction (không giữ connection DB, không kéo dài cửa sổ xung đột), rồi MỘT transaction ngắn ghi bằng UPDATE không kiểm version (U5, xem

@@ -81,6 +81,23 @@ class AppRolePrivilegesTest : IntegrationTest() {
         }
     }
 
+    // V8 (bước 15): bảng notifications mới phải dùng được bằng role ứng dụng (đọc, thêm, đánh dấu đã đọc, xóa) nhưng không đổi được cấu trúc
+    @Test
+    fun `bang notifications cua V8 duoc cap quyen doc ghi cho role ung dung, khong doi duoc cau truc`() {
+        jdbc.update("INSERT INTO users (username, password_hash, role, full_name) VALUES ('tv-notif', 'x', 'STUDENT', 'TV')")
+        val userId = jdbc.queryForObject("SELECT id FROM users WHERE username = 'tv-notif'", Long::class.java)!!
+        asAppRole { c ->
+            c.exec("INSERT INTO notifications (user_id, type, title, body, dedup_key, created_at) VALUES ($userId, 'ABSENCE', 't', 'b', 'k1', now())")
+            c.exec("INSERT INTO notifications (user_id, type, title, body, dedup_key, created_at) VALUES ($userId, 'ABSENCE', 't', 'b', 'k1', now()) ON CONFLICT (user_id, dedup_key) DO NOTHING")
+            assertThat(c.query("SELECT count(*) FROM notifications")).isEqualTo("1")
+            c.exec("UPDATE notifications SET read_at = now() WHERE user_id = $userId")
+            c.exec("DELETE FROM notifications WHERE user_id = $userId")
+            assertDenied(c, "DROP TABLE notifications")
+            assertDenied(c, "ALTER TABLE notifications ADD COLUMN x int")
+            assertDenied(c, "TRUNCATE notifications")
+        }
+    }
+
     @Test
     fun `bang tao sau nay do role chu so huu tao cung tu dong duoc cap quyen doc ghi (ALTER DEFAULT PRIVILEGES)`() {
         jdbc.execute("CREATE TABLE tmp_future_table (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, v text)")

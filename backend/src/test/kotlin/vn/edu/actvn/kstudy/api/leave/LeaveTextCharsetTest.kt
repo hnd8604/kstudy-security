@@ -77,7 +77,7 @@ class LeaveTextCharsetTest : LeaveAttackTestBase() {
     // ký tự định dạng, bidi, U+2028/2029 và surrogate lẻ; trường NHIỀU dòng (lý do nghỉ) chỉ chặn Cc, bidi, U+2028/2029. Hai bên kiểm cùng bộ ký tự.
     @Test
     fun `cung mot ky tu - bi chan o ten lop (mot dong), nhung emoji ZWJ va ZWSP van duoc o ly do nghi (nhieu dong), bidi va U+2028 bi chan o ca hai`() {
-        fun createClass(name: String) = post("/api/admin/classes", mapOf("name" to name, "academicYear" to "2026-2027", "teacherId" to teacherId), admin)
+        fun createClass(name: String) = post("/api/admin/classes", mapOf("name" to name, "academicYear" to "2026-2027", "teacherId" to teacherId, "schedule" to "Thứ 2 (07:30-09:00)"), admin)
         val bothReject = listOf("\u202Eabc" to "RLO", "a\u2066b" to "LRI", "a\u2067b" to "RLI", "a\u2068b" to "FSI", "a\u2069b" to "PDI", "a\u2028b" to "U+2028", "a\u2029b" to "U+2029",
             // U7 (bước 10): U+FEFF (BOM / zero-width no-break space) ẩn được ở giữa chuỗi nên cũng bị chặn ở trường nhiều dòng
             "a\uFEFFb" to "BOM")

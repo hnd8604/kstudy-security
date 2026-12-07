@@ -29,6 +29,7 @@ import vn.edu.actvn.kstudy.api.leave.dto.AttachmentDownload
 import vn.edu.actvn.kstudy.api.leave.dto.AttachmentResponse
 import vn.edu.actvn.kstudy.api.leave.dto.CreateLeaveRequest
 import vn.edu.actvn.kstudy.api.leave.dto.LeaveRequestResponse
+import vn.edu.actvn.kstudy.api.notification.NotificationService
 import vn.edu.actvn.kstudy.api.security.AccessGuard
 import vn.edu.actvn.kstudy.api.security.AuthUser
 import vn.edu.actvn.kstudy.api.user.Role
@@ -59,6 +60,7 @@ class LeaveRequestService(
     private val users: UserRepository,
     private val guard: AccessGuard,
     private val audit: AuditService,
+    private val notifications: NotificationService,
     private val clock: Clock,
     private val entityManager: EntityManager,
     props: AppProperties,
@@ -151,6 +153,8 @@ class LeaveRequestService(
             attachments.save(LeaveAttachment(saved.id!!, storedName, f.displayName, f.contentType, f.bytes.size.toLong(), now))
         }
 
+        // Cùng transaction: báo cho giảng viên của lớp (dedup leave:<id>)
+        notifications.leaveSubmitted(saved)
         audit.log(
             AuditAction.LEAVE_REQUESTED, "LEAVE_REQUEST", saved.id,
             mapOf(
@@ -164,8 +168,8 @@ class LeaveRequestService(
     @Transactional(readOnly = true)
     fun listMine(status: LeaveStatus?, page: Int, size: Int, user: AuthUser): PageResponse<LeaveRequestResponse> {
         val pageable = pageable(page, size)
-        val result = if (status == null) leaveRequests.findByStudentId(user.id, pageable)
-        else leaveRequests.findByStudentIdAndStatus(user.id, status, pageable)
+        val result = if (status == null) leaveRequests.findActiveByStudentId(user.id, pageable)
+        else leaveRequests.findActiveByStudentIdAndStatus(user.id, status, pageable)
         return respond(result)
     }
 
@@ -309,6 +313,8 @@ class LeaveRequestService(
         request.reviewedBy = user.id
         request.reviewedAt = now
         leaveRequests.save(request)
+        // Cùng transaction: báo cho sinh viên chủ đơn (dedup leave-decided:<id>); không kèm ghi chú của giảng viên
+        notifications.leaveDecided(request, approve)
 
         // Chỉ ghi ID và trạng thái; không ghi lý do nghỉ hay nội dung ghi chú
         audit.log(
@@ -337,6 +343,8 @@ class LeaveRequestService(
         val request = leaveRequests.findById(id).orElseThrow { notFound() }
         if (user.role == Role.STUDENT) {
             if (request.studentId != user.id) throw notFound()
+            // Đơn của lớp đã xóa mềm coi như không tồn tại (giảng viên/admin đã bị AccessGuard chặn ở nhánh dưới)
+            if (classes.findByIdAndArchivedAtIsNull(request.classId) == null) throw notFound()
         } else {
             try {
                 guard.classForTeacher(request.classId, user)

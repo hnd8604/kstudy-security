@@ -17,8 +17,10 @@ import vn.edu.actvn.kstudy.api.attendance.dto.StudentAttendance
 import vn.edu.actvn.kstudy.api.audit.AuditAction
 import vn.edu.actvn.kstudy.api.audit.AuditService
 import vn.edu.actvn.kstudy.api.classroom.ClassMemberRepository
+import vn.edu.actvn.kstudy.api.classroom.CourseClassRepository
 import vn.edu.actvn.kstudy.api.common.ApiException
 import vn.edu.actvn.kstudy.api.crypto.GeoPoint
+import vn.edu.actvn.kstudy.api.notification.NotificationService
 import vn.edu.actvn.kstudy.api.security.AccessGuard
 import vn.edu.actvn.kstudy.api.security.AuthUser
 import java.time.Clock
@@ -31,6 +33,8 @@ class SessionService(
     private val sessions: AttendanceSessionRepository,
     private val records: AttendanceRecordRepository,
     private val members: ClassMemberRepository,
+    private val classes: CourseClassRepository,
+    private val notifications: NotificationService,
     private val qrCodes: QrCodeService,
     private val guard: AccessGuard,
     private val audit: AuditService,
@@ -44,6 +48,9 @@ class SessionService(
     @Transactional
     fun open(classId: Long, req: OpenSessionRequest, user: AuthUser): SessionResponse {
         guard.classForTeacher(classId, user)
+        // Khóa CHIA SẺ dòng lớp tới hết transaction và kiểm lại lớp chưa bị xóa mềm: xóa mềm (FOR UPDATE ở ClassService.archive) chờ lượt mở phiên này xong rồi mới
+        // kiểm "còn phiên mở không", nên không thể có lớp đã xóa mềm mà vẫn còn phiên mở. Lớp vừa bị xóa mềm trong lúc chờ: 404.
+        classes.findActiveForShare(classId) ?: throw ApiException.notFound("Không tìm thấy lớp học")
         val now = clock.instant()
 
         sessions.findFirstByClassIdAndClosedAtIsNull(classId)?.let { existing ->
@@ -83,6 +90,8 @@ class SessionService(
             AuditAction.SESSION_OPENED, "SESSION", session.id,
             mapOf("classId" to classId, "durationMinutes" to req.durationMinutes, "requireLocation" to req.requireLocation),
         )
+        // Cùng transaction với việc mở phiên: báo cho mọi sinh viên của lớp (bỏ qua nếu đã có, dedup opened:<sessionId>)
+        notifications.sessionOpened(classId, session.id!!)
         return SessionResponse.from(session, now)
     }
 
@@ -178,6 +187,8 @@ class SessionService(
         records.saveAll(absent.map { AttendanceRecord(session.id!!, it.id!!, AttendanceStatus.ABSENT, CheckInMethod.AUTO, now) })
         session.closedAt = now
         audit.log(AuditAction.SESSION_CLOSED, "SESSION", session.id, mapOf("absentCount" to absent.size))
+        // MỌI đường đóng phiên đều đi qua đây (đóng tay, tự đóng, đóng phiên hết hạn khi mở phiên mới): báo vắng cho sinh viên có bản ghi ABSENT, cùng transaction
+        notifications.sessionClosed(session.classId, session.id!!)
     }
 
     private fun loadForTeacher(sessionId: Long, user: AuthUser): AttendanceSession {

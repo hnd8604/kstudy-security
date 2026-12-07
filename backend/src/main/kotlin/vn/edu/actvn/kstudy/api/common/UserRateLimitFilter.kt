@@ -27,6 +27,10 @@ class UserRateLimitFilter(props: AppProperties, clock: Clock) : OncePerRequestFi
     private val checkIn = FixedWindowRateLimiter(props.rateLimit.userCheckInPerMinute, minute, clock, maxKeys, "user-check-in")
     private val general = FixedWindowRateLimiter(props.rateLimit.userGeneralPerMinute, minute, clock, maxKeys, "user-general")
     private val download = FixedWindowRateLimiter(props.rateLimit.userDownloadPerMinute, minute, clock, maxKeys, "user-download")
+    // Bước 15: trợ lý AI (phút + ngày) và nhập hàng loạt sinh viên, theo người dùng. Cùng cơ chế FixedWindowRateLimiter, cùng định dạng 429 + Retry-After.
+    private val aiMinute = FixedWindowRateLimiter(props.rateLimit.aiPerMinute, minute, clock, maxKeys, "user-ai-minute")
+    private val aiDay = FixedWindowRateLimiter(props.rateLimit.aiPerDay, Duration.ofDays(1), clock, maxKeys, "user-ai-day")
+    private val import = FixedWindowRateLimiter(props.rateLimit.importPerMinute, minute, clock, maxKeys, "user-import")
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         val user = AuthUser.current()
@@ -44,13 +48,27 @@ class UserRateLimitFilter(props: AppProperties, clock: Clock) : OncePerRequestFi
         }
         // Khóa là số id (không chứa dữ liệu client tự khai); đủ khóa (maxKeys) thì khóa mới được cho qua (fail-open), như mọi bộ đếm khác
         val key = user.id.toString()
-        if (!limiter.tryAcquire(key) || (RequestPaths.isAttachmentDownload(path) && !download.tryAcquire(key))) {
-            response.setHeader("Retry-After", limiter.secondsUntilReset().toString())
+        // `blocked` = bộ đếm đã chặn request này (để lấy Retry-After đúng của bộ đó). Bộ đếm theo ngày chỉ được đếm khi bộ đếm theo phút đã cho qua.
+        val blocked: FixedWindowRateLimiter? = when {
+            !limiter.tryAcquire(key) -> limiter
+            RequestPaths.isAttachmentDownload(path) && !download.tryAcquire(key) -> download
+            path == AI_CHAT_PATH && !aiMinute.tryAcquire(key) -> aiMinute
+            path == AI_CHAT_PATH && !aiDay.tryAcquire(key) -> aiDay
+            path == IMPORT_PATH && !import.tryAcquire(key) -> import
+            else -> null
+        }
+        if (blocked != null) {
+            response.setHeader("Retry-After", blocked.secondsUntilReset().toString())
             response.status = 429
             response.contentType = "application/json;charset=UTF-8"
             response.writer.write("""{"code":"RATE_LIMITED","message":"Bạn thao tác quá nhanh, vui lòng thử lại sau"}""")
             return
         }
         chain.doFilter(request, response)
+    }
+
+    private companion object {
+        const val AI_CHAT_PATH = "/api/ai/chat"
+        const val IMPORT_PATH = "/api/admin/users/import"
     }
 }

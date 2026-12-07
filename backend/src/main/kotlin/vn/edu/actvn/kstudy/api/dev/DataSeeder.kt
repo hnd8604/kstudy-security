@@ -17,6 +17,7 @@ import vn.edu.actvn.kstudy.api.user.Role
 import vn.edu.actvn.kstudy.api.user.User
 import vn.edu.actvn.kstudy.api.user.UserRepository
 import java.time.Clock
+import java.time.LocalDate
 
 // Tạo dữ liệu mẫu khi database còn trống. CHỈ bật khi phát triển/demo (APP_SEED_ENABLED=true).
 // Mật khẩu mẫu lấy từ APP_SEED_PASSWORD, không viết cứng trong code.
@@ -51,7 +52,12 @@ class DataSeeder(
             user("sv02", Role.STUDENT, "Phạm Thị Bình", "AT180102"),
             user("sv03", Role.STUDENT, "Hoàng Văn Cường", "AT180103"),
         )
-        val courseClass = classes.save(CourseClass("AT18A - An toàn ứng dụng di động", "2026-2027", "TA1-301", teacher.id!!, now))
+        val courseClass = classes.save(
+            CourseClass(
+                "AT18A - An toàn ứng dụng di động", "2026-2027", "TA1-301", teacher.id!!, now,
+                schedule = "Thứ 2, Thứ 5 (07:30-09:00)", startDate = LocalDate.of(2026, 9, 7), endDate = LocalDate.of(2027, 1, 15),
+            )
+        )
         members.saveAll(students.map { ClassMember(courseClass.id!!, it.id!!) })
 
         log.warn("Đã tạo dữ liệu mẫu: admin, gv01, gv02, sv01–sv03 (mật khẩu = APP_SEED_PASSWORD). Không bật trên môi trường thật!")

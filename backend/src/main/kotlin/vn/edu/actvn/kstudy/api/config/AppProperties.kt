@@ -14,6 +14,7 @@ data class AppProperties(
     val storage: Storage = Storage(),
     val limits: Limits = Limits(),
     val leave: Leave = Leave(),
+    val ai: Ai = Ai(),
     val seed: Seed = Seed(),
 ) {
     data class Jwt(
@@ -87,6 +88,12 @@ data class AppProperties(
         // nhận 429 tới hết cửa sổ. Không đếm 401 của đăng nhập/đăng ký (đã có authPerMinute) và refresh/logout (refreshPerMinute). IP trong trustedNatCidrs được nhân trustedNatMultiplier
         // như nhóm GENERAL: cả lớp sau một IP NAT cùng hết hạn access token (cấp cùng lúc) và mỗi máy sinh một 401 hợp lệ trước khi làm mới, nên trần phải đủ cho cả lớp.
         val unauthorizedPerMinute: Int = 60,
+        // Bước 15, THEO NGƯỜI DÙNG (UserRateLimitFilter), cộng thêm vào trần chung userGeneralPerMinute:
+        // trợ lý AI (POST /api/ai/chat): mỗi lượt tốn tiền/hạn mức Gemini nên giới hạn theo phút VÀ theo ngày (cửa sổ 24 giờ cố định theo đồng hồ UTC);
+        // nhập hàng loạt sinh viên (POST /api/admin/users/import): mỗi dòng một lần bcrypt nên rất tốn CPU.
+        val aiPerMinute: Int = 10,
+        val aiPerDay: Int = 100,
+        val importPerMinute: Int = 3,
     )
 
     // Lưu file minh chứng đơn xin nghỉ. dir phải nằm NGOÀI webroot và chỉ tiến trình server được đọc/ghi.
@@ -135,6 +142,25 @@ data class AppProperties(
         // Đơn gắn phiên: phiên không được mở quá số ngày này trước hôm nay
         val maxSessionAgeDays: Long = 30,
     )
+
+    // Trợ lý AI (proxy Gemini, bước 15). Khóa lấy từ biến môi trường APP_GEMINI_API_KEY (backend/.env), KHÔNG có trong APK; rỗng thì POST /api/ai/chat trả 503 AI_DISABLED.
+    // Khóa chỉ đi trong header `x-goog-api-key`, không bao giờ nằm trong URL, log hay phản hồi.
+    data class Ai(
+        val apiKey: String = "",
+        val model: String = "gemini-3.5-flash",
+        val baseUrl: String = "https://generativelanguage.googleapis.com",
+        // Tổng thời gian chờ Gemini trả lời; quá hạn thì 503 AI_BUSY
+        val timeout: Duration = Duration.ofSeconds(20),
+        // Số lượt gọi Gemini ĐỒNG THỜI tối đa trên toàn máy chủ (mỗi lượt giữ một luồng Tomcat tới 20 giây; threads.max = 50): hết chỗ thì 503 AI_BUSY ngay, không xếp hàng
+        val maxConcurrent: Int = 16,
+        // Trần token đầu ra gửi cho Gemini. Mô hình có "suy nghĩ" (gemini-3.x) tính cả token suy nghĩ vào trần này: đặt thấp thì suy nghĩ ăn hết và câu trả lời rỗng (MAX_TOKENS)
+        val maxOutputTokens: Int = 8192,
+        // Trần số byte đọc từ phản hồi của Gemini (chống phản hồi khổng lồ làm đầy heap); quá trần thì 503 AI_BUSY
+        val maxResponseBytes: Int = 2_000_000,
+    ) {
+        // Không bao giờ in khóa (toString của data class sẽ lộ nó vào log nếu ai đó log cả cấu hình)
+        override fun toString() = "Ai(enabled=${apiKey.isNotBlank()}, model=$model, baseUrl=$baseUrl, timeout=$timeout, maxConcurrent=$maxConcurrent, maxOutputTokens=$maxOutputTokens, maxResponseBytes=$maxResponseBytes)"
+    }
 
     data class Seed(
         val enabled: Boolean = false,

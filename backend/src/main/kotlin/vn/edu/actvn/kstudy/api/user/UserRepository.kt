@@ -21,6 +21,20 @@ interface UserRepository : JpaRepository<User, Long> {
     fun existsByUsername(username: String): Boolean
     fun existsByStudentCode(studentCode: String): Boolean
     fun findByEmailLookup(emailLookup: String): User?
+    fun findByStudentCode(studentCode: String): User?
+
+    // Thống kê admin: chỉ tài khoản đang bật
+    fun countByRoleAndEnabledTrue(role: Role): Long
+
+    // Kiểm tra trùng hàng loạt cho import (tham số hóa; mỗi câu một IN-list ≤ 200 phần tử)
+    @Query("select u.username from User u where u.username in :names")
+    fun findUsernamesIn(@Param("names") names: Collection<String>): List<String>
+
+    @Query("select u.studentCode from User u where u.studentCode in :codes")
+    fun findStudentCodesIn(@Param("codes") codes: Collection<String>): List<String>
+
+    @Query("select u.emailLookup from User u where u.emailLookup in :lookups")
+    fun findEmailLookupsIn(@Param("lookups") lookups: Collection<String>): List<String>
 
     // Hai câu lệnh dưới đây là cách DUY NHẤT tăng bộ đếm đăng nhập sai (R4). Mỗi câu là một UPDATE nguyên tử trong Postgres:
     // UPDATE khóa dòng người dùng tới hết transaction, lượt sai đến cùng lúc phải chờ rồi đọc lại giá trị mới nhất,

@@ -7,7 +7,7 @@
 - Địa chỉ gốc: **`https://<máy chủ>:8443/api`** (docker compose; cổng đổi bằng `KSTUDY_HTTPS_PORT`). Spring Boot tự chạy HTTPS (TLS 1.2/1.3, suite ECDHE + AEAD), **không còn Nginx** và **không có cổng HTTP thường**: gọi `http://...:8443` bị từ chối (400, không có dữ liệu API), **không có chuyển hướng HTTP -> HTTPS**, client phải gọi thẳng `https://`. Mọi phản hồi HTTPS có `Strict-Transport-Security: max-age=31536000 ; includeSubDomains`. Chứng chỉ server do CA riêng ký (`scripts/gen-certs.sh`); app ghim chứng chỉ/khóa công khai của server.
 - Gốc đường dẫn: `/api`. Xác thực bằng header `Authorization: Bearer <accessToken>`. JSON dùng camelCase, thời gian ISO-8601 UTC, ngày `yyyy-MM-dd`.
 - Danh sách có phân trang trả về `{ "items": [...], "page": 0, "size": 20, "totalItems": 42 }`. Tham số `page` (từ 0, tối đa 10000; lớn hơn trả **400** `INVALID_PAGE`), `size` (1..100, mặc định 20).
-- Lỗi: `{ "code": "MÃ_LỖI", "message": "thông báo tiếng Việt", "fields": { "tên trường": "lý do" } }` (`fields` chỉ có ở `VALIDATION_FAILED`; ở mọi lỗi khác thân **không có** khóa `fields`, không phải `"fields": null`).
+- Lỗi: `{ "code": "MÃ_LỖI", "message": "thông báo tiếng Việt", "fields": { "tên trường": "lý do" } }` (`fields` chỉ có ở `VALIDATION_FAILED` và `IMPORT_CONFLICT` (bước 15); ở mọi lỗi khác thân **không có** khóa `fields`, không phải `"fields": null`).
 - Quy tắc quyền: sai vai trò trả **403** `FORBIDDEN`; đúng vai trò nhưng không sở hữu/không thuộc lớp (hoặc id không tồn tại) trả **404** `NOT_FOUND`, hai trường hợp sau không phân biệt được. Không có/sai/hết hạn token trả **401** (do Spring Security, kèm header `WWW-Authenticate`, thân trả lời có thể rỗng). **Access token bị thu hồi (V7, bước 13)**: token còn hạn nhưng tài khoản đã bị admin vô hiệu hóa, admin đặt lại mật khẩu, đổi vai trò, hoặc chính người dùng đổi mật khẩu thì mọi access token cấp TRƯỚC đó trả **401** `TOKEN_REVOKED` (thân `{"code":"TOKEN_REVOKED","message":"..."}`, kèm `WWW-Authenticate: Bearer error="invalid_token"`) ở **mọi** endpoint, thay vì còn dùng được tới 15 phút. Server so claim `tv` trong token với `users.token_version` (V6) ở từng request; độ trễ tối đa giữa lúc admin bấm và lúc token cũ bị từ chối là `app.jwt.revocation-cache-ttl` (mặc định **5 giây**). Sửa hồ sơ (`PUT /api/me`) và đăng nhập thêm một máy **không** thu hồi token. Token cấp trước V7 (không có claim `tv`) bị từ chối. Refresh token của các luồng này đã bị thu hồi sẵn, nên khi nhận `TOKEN_REVOKED` app gọi refresh sẽ nhận `INVALID_REFRESH_TOKEN` (trừ luồng đổi mật khẩu: máy đổi mật khẩu đã nhận cặp token MỚI trong phản hồi `change-password`, các máy khác phải đăng nhập lại). Client coi `TOKEN_REVOKED` như 401 thường: thử refresh một lần, thất bại thì về màn đăng nhập. Token MỚI (vừa nhận từ `change-password` hoặc đăng nhập lại) dùng được **ngay**, không phải chờ hết độ trễ (M1). `login`, `refresh`, `logout`, `register` không kiểm thu hồi: lỡ gửi kèm token đã thu hồi vẫn chạy bình thường (nhưng app không nên gửi `Authorization` tới bốn endpoint này).
 - Giới hạn tần suất (bước 10, U4): vượt ngưỡng trả **429** `RATE_LIMITED` kèm header `Retry-After` (giây). Có **hai tầng**:
   - **Theo IP của kết nối TCP** (các header `X-Forwarded-For`, `Forwarded`, `X-Real-IP` do client gửi **bị bỏ qua hoàn toàn**, cả cho giới hạn lẫn IP ghi trong audit). Với endpoint **chưa xác thực** trần này là trần thật: `/api/auth/login` và `/api/auth/register` **10 lần/phút/IP** (`app.rate-limit.auth-per-minute`). `POST /api/auth/login` còn bị giới hạn **10 lần/phút theo tên đăng nhập** (không phân biệt hoa thường, bỏ khoảng trắng hai đầu), đổi IP cũng không né được. `POST /api/auth/refresh` và `POST /api/auth/logout` có bộ đếm RIÊNG theo IP: **60 lần/phút** (`refresh-per-minute`), không còn dùng chung với đăng nhập. Với endpoint **đã xác thực**, trần theo IP chỉ là **lưới đỡ** cao để nhiều người sau cùng một IP (Wi-Fi trường, NAT) không chặn nhau: điểm danh **300**/phút/IP (`check-in-per-minute`), endpoint còn lại **1200**/phút/IP (`general-per-minute`), tải tệp minh chứng **300**/phút/IP (`download-per-minute`).
@@ -172,3 +172,86 @@ Nội dung được **stream từng khối 64 KB** (không giữ cả phản h�
 - Lý do nghỉ và ghi chú của giảng viên được mã hóa AES-256-GCM trong DB.
 - Giới hạn: `app.storage.max-file-bytes` (mặc định 5 MB, biến `APP_UPLOAD_MAX_FILE_BYTES`), `app.storage.max-files-per-request` (mặc định 3), `app.storage.max-bytes-per-student-in-window` (50 MB) và `app.storage.quota-window-days` (30), `app.leave.max-pending-per-class` (5), `app.leave.max-future-days` (60), `app.leave.max-past-days` (30), `app.leave.max-session-age-days` (30), `app.rate-limit.download-per-minute` (30), `app.rate-limit.login-per-username-per-minute` (10), `app.storage.max-concurrent-downloads` (4, biến `APP_STORAGE_MAX_CONCURRENT_DOWNLOADS`), `app.storage.max-concurrent-uploads` (2, biến `APP_STORAGE_MAX_CONCURRENT_UPLOADS`), `app.storage.max-concurrent-uploads-per-user` (1), `app.storage.max-concurrent-downloads-per-user` (2), `app.limits.max-body-bytes` (65536), `app.limits.max-concurrent-requests-per-ip` (8), `app.limits.json-read-timeout` (10s), `app.limits.multipart-read-timeout` (90s), `app.storage.download-timeout` (30s), `app.rate-limit.max-keys` (50000), `app.rate-limit.login-username-max-keys` (20000).
 - Máy chủ: HTTPS cổng 8443 (`KSTUDY_HTTPS_PORT`); cổng quản trị 8081 (chỉ `health`) nghe loopback trong container, không publish, chỉ dùng cho healthcheck của Docker. Trên cổng HTTPS chính `/actuator/health` không công khai (401 nếu không token).
+
+## Bước 15: các màn còn lại (lớp, người dùng, thống kê, thông báo, trợ lý AI)
+
+Mục tiêu: app không còn gọi Firestore/Firebase AI. Mọi quy ước chung ở đầu tài liệu (lỗi JSON, giới hạn thân, ký tự điều khiển, `@PreAuthorize`, AccessGuard trả 404, audit) áp dụng cho mọi endpoint dưới đây. Ngày dạng ISO `yyyy-MM-dd`, thời điểm dạng ISO-8601 UTC. Chuỗi một dòng dùng luật `TextPatterns.SINGLE_LINE`.
+
+### Schema (V8)
+
+- `classes`: thêm `schedule VARCHAR(100)` (văn bản tự do, ví dụ `Thứ 2, Thứ 5 (07:30-09:00)`), `start_date DATE`, `end_date DATE` (cả hai rỗng hoặc `start_date <= end_date`), `absence_penalty NUMERIC(4,2) NOT NULL DEFAULT 1.0` (0–10), `archived_at TIMESTAMPTZ` (lớp đã xóa mềm: không còn hiện ở mọi danh sách, mọi truy cập theo id trả 404, dữ liệu điểm danh cũ giữ lại cho audit).
+- `users`: thêm `gender VARCHAR(10)` (`MALE`/`FEMALE`/`OTHER`), `date_of_birth_enc TEXT`, `address_enc TEXT` (AES-256-GCM qua converter trong `crypto/`), `major`, `class_name`, `department`, `degree`, `subject` (`VARCHAR(100)`, không mã hóa).
+- `notifications`: `id`, `user_id` (FK `users`, `ON DELETE CASCADE`), `type VARCHAR(30)` (`SESSION_OPENED`, `ABSENCE`, `LEAVE_SUBMITTED`, `LEAVE_DECIDED`), `title VARCHAR(150)`, `body VARCHAR(500)`, `dedup_key VARCHAR(100)` (duy nhất theo `(user_id, dedup_key)`: tạo lại cùng sự kiện không nhân đôi), `created_at`, `read_at`. Chỉ mục `(user_id, id DESC)`.
+
+### Lớp học
+
+| Method | Path | Vai trò | Ghi chú |
+|---|---|---|---|
+| GET | `/api/classes`, `/api/classes/{classId}` | mọi vai trò (như cũ) | `ClassResponse` thêm `schedule`, `startDate`, `endDate`, `absencePenalty` |
+| POST | `/api/admin/classes` | ADMIN | Body thêm `schedule` (bắt buộc, ≤100, một dòng), `startDate`, `endDate` (tùy chọn, cùng có hoặc cùng không), `room` (≤50). Sai thứ tự ngày (hoặc chỉ có một trong hai ngày): 400 `VALIDATION_FAILED`, `fields.endDate`. Thiếu hẳn `schedule` (null/không gửi): 400 `MALFORMED_REQUEST` như mọi trường bắt buộc khác; rỗng/toàn khoảng trắng: `VALIDATION_FAILED` |
+| PUT | `/api/admin/classes/{classId}` | ADMIN | Cùng body với POST (gồm `teacherId`: tài khoản TEACHER đang bật, nếu không 400 `INVALID_TEACHER`; ở PUT chỉ kiểm khi `teacherId` ĐỔI, giữ nguyên giảng viên cũ thì không kiểm; `PUT` không đổi `absencePenalty`). Audit `CLASS_UPDATED` (ghi trường đổi, `oldTeacherId`/`newTeacherId` khi đổi giảng viên) |
+| DELETE | `/api/admin/classes/{classId}` | ADMIN | Xóa mềm (`archived_at`). 409 `SESSION_OPEN` nếu lớp còn phiên chưa đóng (kể cả phiên đã hết hạn nhưng chưa được tự đóng, tối đa ~1 phút: đóng phiên trước). 204. Audit `CLASS_ARCHIVED` |
+| PUT | `/api/classes/{classId}/absence-penalty` | TEACHER của lớp, ADMIN | `{ "absencePenalty": 1.5 }` (0–10, tối đa 2 chữ số thập phân). Audit `CLASS_PENALTY_CHANGED` (cũ/mới) |
+| GET | `/api/classes/{classId}/attendance` | TEACHER của lớp, ADMIN, STUDENT thuộc lớp | Dữ liệu để app tự tính thống kê/xuất Excel: `{ "class": ClassResponse, "students": [StudentSummary], "sessions": [SessionResponse], "records": [{ "sessionId", "studentId", "status", "method", "checkedInAt" }] }`. Sinh viên chỉ nhận `students` = chính mình và `records` của chính mình. Không trả tọa độ, khoảng cách, thiết bị. Lớp khác: 404 |
+
+`POST /api/admin/classes/{classId}/members` và `DELETE .../members/{studentId}` giữ nguyên (lớp đã xóa mềm: 404).
+
+### Người dùng
+
+- `UserResponse` thêm `gender`, `dateOfBirth`, `address`, `major`, `className`, `department`, `degree`, `subject` (null khi chưa có).
+- `PUT /api/me`: nhận thêm `gender`, `dateOfBirth` (quá khứ, sau 1900-01-01), `address` (≤200, một dòng). Là PUT thay thế toàn bộ: `gender`/`dateOfBirth`/`address`/`email`/`phone` bỏ trống hoặc `null` = XÓA giá trị (app luôn gửi đủ các trường). `PUT /api/admin/users/{id}` cũng thay thế toàn bộ các trường hồ sơ của nó; không có thay đổi nào thì không ghi audit. Các trường học vụ (`major`, `className`, `department`, `degree`, `subject`, `studentCode`) chỉ admin sửa.
+- `PUT /api/admin/users/{id}` (ADMIN): sửa hồ sơ người khác: `fullName`, `studentCode` (chỉ STUDENT; trùng: 409 `DUPLICATE_STUDENT_CODE`), `email` (trùng: 409 `DUPLICATE_EMAIL`), `phone`, `gender`, `dateOfBirth`, `address`, `major`, `className`, `department`, `degree`, `subject`. Không đổi `username`, `role`, mật khẩu. Audit `USER_UPDATED` (chỉ ghi tên trường đã đổi, không ghi giá trị cá nhân).
+- `POST /api/admin/users` nhận thêm các trường hồ sơ trên. Mật khẩu vẫn do server sinh (mật khẩu tạm, bắt đổi khi đăng nhập); app không gửi mật khẩu.
+- "Xóa" giảng viên/sinh viên trên app = `PUT /api/admin/users/{id}/enabled` `{ "enabled": false }` (giữ lịch sử điểm danh và audit). `GET /api/admin/users` trả cả tài khoản đã khóa (`enabled = false`).
+- `POST /api/admin/users/import` (ADMIN): `{ "students": [ { "username", "fullName", "studentCode", "email?", "phone?", "gender?", "dateOfBirth?", "address?", "major?", "className?" } ], "classId": 12 }` (`classId` tùy chọn: thêm luôn vào lớp). Tối đa **200** dòng mỗi lần (400 `IMPORT_TOO_LARGE`; thân vẫn bị trần chung **64 KB**, dòng có đủ địa chỉ dài thì 200 dòng có thể vượt trần này và nhận 413: chia nhỏ lần gửi). Dòng sai định dạng: 400 `VALIDATION_FAILED` với `fields` cũng dạng `students[3].username`. Tất cả hoặc không: một dòng trùng `username`/`studentCode`/`email` (với DB hoặc trong chính file) thì 409 `IMPORT_CONFLICT` kèm `fields` dạng `students[3].username`, không tạo tài khoản nào. Thành công 201: `{ "created": [ { "user": UserResponse, "temporaryPassword": "..." } ] }`. Audit `USERS_IMPORTED` (số lượng, `classId`), không ghi mật khẩu. Có giới hạn tần suất riêng (bcrypt tốn CPU): 3 lần/phút/admin. Toàn máy chủ chỉ chạy **một** lượt import tại một thời điểm (băm mật khẩu trên executor riêng, tối đa 4 luồng): lượt tới lúc đang có lượt khác nhận 503 `IMPORT_BUSY` kèm `Retry-After` (giây), app nên chờ rồi gửi lại.
+- `GET /api/admin/stats` (ADMIN): `{ "students", "teachers", "classes", "activeSessions": [ { "sessionId", "classId", "className", "openedAt" } ] }` (chỉ đếm tài khoản đang bật, lớp chưa xóa).
+
+### Thông báo
+
+Server tự tạo thông báo; client **không** tạo được thông báo cho người khác.
+
+| Sự kiện | Người nhận | `type` | `dedup_key` |
+|---|---|---|---|
+| Mở phiên | mọi sinh viên của lớp | `SESSION_OPENED` | `opened:<sessionId>` |
+| Đóng phiên (tay hoặc tự đóng) | sinh viên có bản ghi `ABSENT` của phiên | `ABSENCE` | `absence:<sessionId>` |
+| Gửi đơn nghỉ | giảng viên của lớp | `LEAVE_SUBMITTED` | `leave:<leaveId>` |
+| Duyệt / từ chối đơn | sinh viên chủ đơn | `LEAVE_DECIDED` | `leave-decided:<leaveId>` |
+
+Thông báo ghi trong cùng transaction với sự kiện (sự kiện rollback thì không có thông báo). Nội dung chỉ gồm tên lớp, ngày, trạng thái; không chứa lý do nghỉ hay ghi chú duyệt (dữ liệu đã mã hóa).
+
+| Method | Path | Vai trò | Ghi chú |
+|---|---|---|---|
+| GET | `/api/notifications?afterId=&limit=` | mọi vai trò | Của chính mình. Không có `afterId`: `limit` (mặc định 50; nhỏ hơn 1 hoặc lớn hơn 100 bị kẹp vào 1..100) cái mới nhất, mới trước. Có `afterId`: các thông báo có `id > afterId`, cũ trước (để app chạy nền hỏi định kỳ). Trả `{ "items": [ { "id", "type", "title", "body", "createdAt", "read" } ], "unread": 3 }` |
+| POST | `/api/notifications/read` | mọi vai trò | `{ "ids": [1, 2] }` (≤200) hoặc `{ "all": true }`. Id không phải của mình bị bỏ qua lặng lẽ. Không có `all=true` mà `ids` rỗng/thiếu: 400 `VALIDATION_FAILED`. 204 |
+| DELETE | `/api/notifications` | mọi vai trò | Xóa mọi thông báo của chính mình. 204 |
+| DELETE | `/api/notifications/{id}` | mọi vai trò | Xóa một cái của chính mình; của người khác hoặc không có: 404. 204 |
+
+Server xóa thông báo cũ hơn 90 ngày (job `@Scheduled` mỗi ngày). App hỏi `GET /api/notifications?afterId=` bằng WorkManager mỗi 15 phút và khi màn thông báo đang mở; nhắc lịch học vẫn đặt báo thức trên máy (không cần server).
+
+### Trợ lý AI (proxy Gemini)
+
+`POST /api/ai/chat` (STUDENT, TEACHER, ADMIN). Khóa Gemini nằm trong `backend/.env` (`APP_GEMINI_API_KEY`), không có trong APK. Model `APP_GEMINI_MODEL` (mặc định `gemini-3.5-flash`; để trống cũng dùng mặc định). Máy chủ gọi `POST {base-url}/v1beta/models/{model}:generateContent` với khóa trong header `x-goog-api-key` (không bao giờ trong URL).
+
+```json
+{ "context": "Dữ liệu điểm danh app đã có (văn bản)", "history": [ { "question": "...", "answer": "..." } ], "message": "Câu hỏi" }
+```
+
+- Giới hạn: `message` 1–1000 ký tự; `context` ≤ **16000** (hợp đồng cũ ghi 20000, nhưng bộ đọc JSON của server từ chối mọi chuỗi > 16000 ký tự bằng 413 `BODY_TOO_LARGE`; app cắt bớt `context` về 16000 ký tự); toàn thân vẫn bị trần chung 64 KB; `history` ≤ 10 lượt, mỗi `question`/`answer` ≤ 2000. Ký tự điều khiển: 400 như mọi endpoint (cho phép xuống dòng trong `context`/`answer`).
+- System instruction do **server** cố định theo vai trò (trợ lý điểm danh Kstudy, trả lời tiếng Việt, chỉ dựa vào `context`, không bịa số liệu); `context` được đặt trong khối phân cách và coi là dữ liệu, không phải chỉ dẫn.
+- Trả `{ "answer": "..." }`. Server bỏ phần "suy nghĩ" của mô hình; nếu mô hình chạm trần token đầu ra (`app.ai.max-output-tokens`, mặc định 8192) mà đã có chữ thì trả phần chữ đó (có thể cụt), chỉ khi không có chữ nào mới 503 `AI_BUSY`. Phản hồi của Gemini đọc với trần riêng (`app.ai.max-response-bytes`, mặc định 2 MB), tách khỏi trần JSON của request client.
+- Lỗi: 503 `AI_DISABLED` (chưa cấu hình khóa), 503 `AI_BUSY` (Gemini 429/5xx/lỗi khác/hết thời gian chờ 20 s, hoặc máy chủ đang có quá nhiều lượt gọi Gemini đồng thời: `app.ai.max-concurrent`, mặc định 16, không xếp hàng), 422 `AI_BLOCKED` (bộ lọc an toàn chặn), 429 `RATE_LIMITED` (10 lần/phút và 100 lần/ngày mỗi tài khoản).
+- Không log `context`, `message`, `answer` hay khóa API; không ghi audit nội dung.
+- Giới hạn đã biết: `context` do app gửi nên người dùng có thể dùng proxy hỏi chuyện khác trong phạm vi hạn mức; dữ liệu trong `context` chỉ là dữ liệu người đó vốn được xem.
+
+### Mã lỗi mới
+
+| HTTP | `code` | Khi nào |
+|---|---|---|
+| 400 | `INVALID_TEACHER` | `teacherId` không phải giảng viên đang bật |
+| 400 | `IMPORT_TOO_LARGE` | Import quá 200 dòng |
+| 409 | `SESSION_OPEN` | Xóa lớp đang có phiên mở |
+| 409 | `IMPORT_CONFLICT` | Import có dòng trùng (xem `fields`) |
+| 409 | `DUPLICATE_STUDENT_CODE`, `DUPLICATE_EMAIL` | Sửa hồ sơ trùng mã SV/email |
+| 422 | `AI_BLOCKED` | Bộ lọc an toàn của Gemini chặn |
+| 503 | `AI_DISABLED`, `AI_BUSY` | Trợ lý AI chưa cấu hình / tạm thời không phản hồi |
+| 503 | `IMPORT_BUSY` | Đang có một lượt import khác chạy (kèm `Retry-After`) |

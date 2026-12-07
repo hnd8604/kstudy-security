@@ -58,7 +58,7 @@ class SqlInjectionEndToEndTest : IntegrationTest() {
         val admin = login("admin")
         val name = "Lop'); DROP TABLE classes; --"
         val teacher = createUser("gv01", Role.TEACHER)
-        post("/api/admin/classes", mapOf("name" to name, "academicYear" to "2026-2027", "room" to "301", "teacherId" to teacher.id), admin).andExpect(status().isCreated)
+        post("/api/admin/classes", mapOf("name" to name, "academicYear" to "2026-2027", "room" to "301", "teacherId" to teacher.id, "schedule" to "Thứ 2 (07:30-09:00)"), admin).andExpect(status().isCreated)
         assertThat(jdbc.queryForObject("SELECT name FROM classes", String::class.java)).isEqualTo(name)
         assertThat(tableCount("classes")).isEqualTo(1)
         // Thân JSON có trường lạ chứa SQL: bị bỏ qua, không ảnh hưởng

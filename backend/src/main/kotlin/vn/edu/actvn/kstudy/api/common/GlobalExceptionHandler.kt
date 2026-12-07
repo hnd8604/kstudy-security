@@ -32,7 +32,7 @@ class GlobalExceptionHandler {
     fun handleApi(e: ApiException): ResponseEntity<ErrorBody> {
         val response = ResponseEntity.status(e.status)
         e.retryAfterSeconds?.let { response.header("Retry-After", it.toString()) }
-        return response.body(ErrorBody(e.code, e.message))
+        return response.body(ErrorBody(e.code, e.message, e.fields))
     }
 
     @ExceptionHandler(MethodArgumentNotValidException::class)

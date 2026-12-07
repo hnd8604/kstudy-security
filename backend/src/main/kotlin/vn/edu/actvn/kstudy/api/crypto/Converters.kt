@@ -3,6 +3,7 @@ package vn.edu.actvn.kstudy.api.crypto
 import jakarta.persistence.AttributeConverter
 import jakarta.persistence.Converter
 import org.springframework.stereotype.Component
+import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.asin
 import kotlin.math.cos
@@ -17,6 +18,14 @@ import kotlin.math.sqrt
 class EncryptedStringConverter(private val crypto: CryptoService) : AttributeConverter<String?, String?> {
     override fun convertToDatabaseColumn(attribute: String?): String? = attribute?.let(crypto::encrypt)
     override fun convertToEntityAttribute(dbData: String?): String? = dbData?.let(crypto::decrypt)
+}
+
+// Ngày sinh: lưu dạng chuỗi ISO yyyy-MM-dd đã mã hóa AES-256-GCM
+@Component
+@Converter
+class EncryptedLocalDateConverter(private val crypto: CryptoService) : AttributeConverter<LocalDate?, String?> {
+    override fun convertToDatabaseColumn(attribute: LocalDate?): String? = attribute?.let { crypto.encrypt(it.toString()) }
+    override fun convertToEntityAttribute(dbData: String?): LocalDate? = dbData?.let { LocalDate.parse(crypto.decrypt(it)) }
 }
 
 data class GeoPoint(val latitude: Double, val longitude: Double) {

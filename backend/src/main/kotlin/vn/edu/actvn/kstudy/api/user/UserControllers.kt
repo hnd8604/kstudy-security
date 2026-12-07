@@ -13,8 +13,11 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import vn.edu.actvn.kstudy.api.security.AuthUser
+import vn.edu.actvn.kstudy.api.user.dto.AdminUpdateUserRequest
 import vn.edu.actvn.kstudy.api.user.dto.CreateUserRequest
 import vn.edu.actvn.kstudy.api.user.dto.CreatedUserResponse
+import vn.edu.actvn.kstudy.api.user.dto.ImportUsersRequest
+import vn.edu.actvn.kstudy.api.user.dto.ImportUsersResponse
 import vn.edu.actvn.kstudy.api.user.dto.SetEnabledRequest
 import vn.edu.actvn.kstudy.api.user.dto.TemporaryPasswordResponse
 import vn.edu.actvn.kstudy.api.user.dto.UpdateProfileRequest
@@ -37,7 +40,7 @@ class MeController(private val userService: UserService) {
 @RestController
 @RequestMapping("/api/admin/users")
 @PreAuthorize("hasRole('ADMIN')")
-class AdminUserController(private val userService: UserService) {
+class AdminUserController(private val userService: UserService, private val importService: UserImportService) {
     @GetMapping
     fun search(@RequestParam(required = false) role: Role?, @RequestParam(required = false) q: String?): List<UserResponse> =
         userService.search(role, q)
@@ -45,6 +48,14 @@ class AdminUserController(private val userService: UserService) {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     fun create(@Valid @RequestBody req: CreateUserRequest): CreatedUserResponse = userService.create(req)
+
+    // Nhập hàng loạt sinh viên (≤ 200 dòng, tất cả hoặc không). Giới hạn 3 lần/phút/admin ở UserRateLimitFilter.
+    @PostMapping("/import")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun import(@Valid @RequestBody req: ImportUsersRequest): ImportUsersResponse = importService.import(req)
+
+    @PutMapping("/{id}")
+    fun update(@PathVariable id: Long, @Valid @RequestBody req: AdminUpdateUserRequest): UserResponse = userService.adminUpdate(id, req)
 
     @PostMapping("/{id}/reset-password")
     fun resetPassword(@PathVariable id: Long): TemporaryPasswordResponse = userService.resetPassword(id)

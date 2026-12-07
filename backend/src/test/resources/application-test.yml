@@ -26,6 +26,11 @@ app:
     user-download-per-minute: 100000
     # V3: nhiều test cho cùng một IP (127.0.0.1) nhận hàng chục 401 trong cùng cửa sổ (đồng hồ test đứng yên); giá trị thật (60) được test ở UnauthorizedRateLimitTest (hạ xuống 5 bằng @TestPropertySource)
     unauthorized-per-minute: 100000
+    # Bước 15: các test AI/import dùng cùng id người dùng (RESTART IDENTITY) và đồng hồ đứng yên nên bộ đếm dồn qua các test; giá trị thật (10/phút + 100/ngày, 3/phút) được test ở
+    # AiRateLimitTest và UserImportTest (hạ xuống bằng @TestPropertySource)
+    ai-per-minute: 100000
+    ai-per-day: 100000
+    import-per-minute: 100000
   limits:
     # Nhiều test cũ bắn 8-12 request song song từ cùng một IP (127.0.0.1): nới trần request đồng thời theo IP (mặc định thật là 8). Giá trị thật được test ở
     # ConcurrentRequestLimitTest (đặt lại 8 bằng @TestPropertySource).

@@ -72,8 +72,18 @@ class LeaveAttachment(
 }
 
 interface LeaveRequestRepository : JpaRepository<LeaveRequest, Long> {
-    fun findByStudentId(studentId: Long, pageable: Pageable): Page<LeaveRequest>
-    fun findByStudentIdAndStatus(studentId: Long, status: LeaveStatus, pageable: Pageable): Page<LeaveRequest>
+    // Đơn của chính sinh viên, KHÔNG gồm đơn của lớp đã xóa mềm (bước 15: lớp đó biến mất khỏi mọi danh sách)
+    @Query(
+        "select r from LeaveRequest r where r.studentId = :studentId " +
+            "and exists (select 1 from CourseClass c where c.id = r.classId and c.archivedAt is null)"
+    )
+    fun findActiveByStudentId(@Param("studentId") studentId: Long, pageable: Pageable): Page<LeaveRequest>
+
+    @Query(
+        "select r from LeaveRequest r where r.studentId = :studentId and r.status = :status " +
+            "and exists (select 1 from CourseClass c where c.id = r.classId and c.archivedAt is null)"
+    )
+    fun findActiveByStudentIdAndStatus(@Param("studentId") studentId: Long, @Param("status") status: LeaveStatus, pageable: Pageable): Page<LeaveRequest>
     fun findByClassId(classId: Long, pageable: Pageable): Page<LeaveRequest>
     fun findByClassIdAndStatus(classId: Long, status: LeaveStatus, pageable: Pageable): Page<LeaveRequest>
 
