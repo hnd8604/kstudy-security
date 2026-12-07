@@ -18,6 +18,11 @@ class ApiError(
         const val INSECURE_CONNECTION = "INSECURE_CONNECTION"
         const val SESSION_EXPIRED = "SESSION_EXPIRED"
         const val NOT_CONFIGURED = "NOT_CONFIGURED"
+        const val TEMP_PASSWORD_EXPIRED = "TEMP_PASSWORD_EXPIRED"
+
+        // Cố định ở app (không phụ thuộc lời của server) để luôn khác với "sai mật khẩu"
+        const val TEMP_PASSWORD_EXPIRED_MESSAGE =
+            "Mật khẩu tạm đã hết hạn, hãy liên hệ quản trị viên để được cấp lại"
 
         fun sessionExpired() = ApiError(401, SESSION_EXPIRED, "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại")
 

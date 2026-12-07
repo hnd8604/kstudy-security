@@ -169,7 +169,7 @@ class StudentImportRepositoryTest : RepositoryTestBase() {
 
         assertEquals(setOf("admin", "sv001"), existing.usernames)
         assertEquals(setOf("b@x.vn"), existing.emails)
-        assertEquals(mapOf("sv001" to "2"), existing.studentIdsByCode)
+        assertEquals(mapOf("SV001" to "2"), existing.studentIdsByCode)
         assertEquals(0, JSONArray("[]").length())
     }
 }

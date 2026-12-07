@@ -180,7 +180,10 @@ class AiChatViewModelTest {
 
         val instruction = ai.requests.single().context
         assertEquals(listOf("student:s3"), dataSource.calls)
-        assertTrue(instruction.contains("học sinh Học sinh 3"))
+        // Họ tên và mã của sinh viên được thay bằng bí danh: chính sinh viên này là SV01
+        assertTrue(instruction.contains("học sinh SV01"))
+        assertFalse(instruction.contains("Học sinh 3"))
+        assertFalse(instruction.contains("SV003"))
         assertTrue(instruction.contains("Hôm nay là Chủ Nhật, 11/10/2026"))
         assertTrue(instruction.contains("có mặt 2, muộn 1, vắng 2, tỷ lệ đi học 60%"))
         assertFalse(instruction.contains("Học sinh 1"))
@@ -198,7 +201,10 @@ class AiChatViewModelTest {
         assertEquals(listOf("teacher:t1"), dataSource.calls)
         assertTrue(instruction.contains("giáo viên Nguyễn Văn An"))
         assertTrue(instruction.contains("Số lớp đang dạy: 1"))
-        assertTrue(instruction.contains("SV003 Học sinh 3: có mặt 2, muộn 1, vắng 2"))
+        // Danh sách từng sinh viên chỉ có bí danh, không có họ tên hay mã thật
+        assertTrue(Regex("SV\\d\\d: có mặt 2, muộn 1, vắng 2").containsMatchIn(instruction))
+        assertFalse(instruction.contains("Học sinh 3"))
+        assertFalse(instruction.contains("SV003"))
         assertFalse("classes of other teachers are not included", instruction.contains("Anh văn B1"))
     }
 
@@ -212,6 +218,69 @@ class AiChatViewModelTest {
         val instruction = ai.requests.single().context
         assertEquals(listOf("all"), dataSource.calls)
         assertTrue(instruction.contains("Toàn hệ thống: 2 lớp học."))
+    }
+
+    // Bí danh: yêu cầu gửi đi không có họ tên/mã sinh viên; câu trả lời được đổi ngược khi hiển thị
+    @Test
+    fun sendMessage_asTeacher_requestHasNoNamesOrCodes_andTheReplyIsMappedBack() = runTest(mainDispatcherRule.dispatcher) {
+        viewModel.start("t1", Role.TEACHER, "Nguyễn Văn An")
+        // Bí danh do app cấp: tìm bí danh của sinh viên vắng 2 buổi (Học sinh 3) trong ngữ cảnh nhận được
+        ai.reply = { request ->
+            val alias = Regex("(SV\\d\\d): có mặt 2, muộn 1, vắng 2").find(request.context)!!.groupValues[1]
+            "$alias vắng nhiều nhất."
+        }
+
+        viewModel.sendMessage("Ai vắng nhiều nhất?")
+        advanceUntilIdle()
+
+        val request = ai.requests.single()
+        for (n in 1..3) {
+            assertFalse(request.context.contains("Học sinh $n"))
+            assertFalse(request.context.contains("SV00$n"))
+        }
+        assertFalse(request.message.contains("Học sinh"))
+        assertFalse(request.history.any { it.question.contains("Học sinh") })
+        assertEquals("Học sinh 3 (SV003) vắng nhiều nhất.", messages.last().text)
+    }
+
+    @Test
+    fun sendMessage_hidesNamesAndCodesTheUserTypedInTheQuestion() = runTest(mainDispatcherRule.dispatcher) {
+        viewModel.start("t1", Role.TEACHER, "Nguyễn Văn An")
+
+        viewModel.sendMessage("Học sinh 3 và sv002 vắng bao nhiêu buổi?")
+        advanceUntilIdle()
+
+        val request = ai.requests.single()
+        assertFalse(request.message.contains("Học sinh 3", ignoreCase = true))
+        assertFalse(request.message.contains("sv002", ignoreCase = true))
+        assertTrue(Regex("^SV\\d\\d và SV\\d\\d vắng bao nhiêu buổi\\?$").matches(request.message))
+        // Màn hình vẫn hiện nguyên câu hỏi người dùng gõ
+        assertEquals("Học sinh 3 và sv002 vắng bao nhiêu buổi?", messages[1].text)
+    }
+
+    @Test
+    fun aliases_stayTheSameWhenTheCacheIsRefreshed_andInTheHistory() = runTest(mainDispatcherRule.dispatcher) {
+        viewModel.start("t1", Role.TEACHER, "Nguyễn Văn An")
+        viewModel.sendMessage("Câu 1")
+        advanceUntilIdle()
+        clock += AiChatViewModel.DATA_TTL_MS + 1
+        viewModel.sendMessage("Câu 2")
+        advanceUntilIdle()
+
+        assertEquals(listOf("teacher:t1", "teacher:t1"), dataSource.calls)
+        assertEquals(ai.requests[0].context, ai.requests[1].context)
+    }
+
+    @Test
+    fun clearConversation_issuesAliasesAgainFromTheStart() = runTest(mainDispatcherRule.dispatcher) {
+        startAsStudent()
+        viewModel.sendMessage("Câu 1")
+        advanceUntilIdle()
+        viewModel.clearConversation()
+        viewModel.sendMessage("Câu 2")
+        advanceUntilIdle()
+
+        assertTrue(ai.requests[1].context.contains("học sinh SV01"))
     }
 
     // Mỗi lần tải dữ liệu là 1 + (số lớp) yêu cầu mà server giới hạn 120/phút: tải một lần cho cả cuộc hội thoại

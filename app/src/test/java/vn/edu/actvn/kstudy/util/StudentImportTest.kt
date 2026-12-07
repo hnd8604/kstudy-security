@@ -18,6 +18,45 @@ class StudentImportTest {
     private fun failure(vararg rows: List<String>): String? =
         assertThrows(ImportFileException::class.java) { StudentImport.preview(rows.toList()) }.message
 
+    // --- Mã sinh viên không phân biệt hoa/thường (server chuẩn hóa về chữ hoa) ---
+
+    @Test
+    fun preview_uppercasesTheStudentCode_andKeepsTheUsernameLowerCase() {
+        val entry = preview(header, listOf("1", "Nguyễn Văn An", "at180101", "AT18A")).rows[0].entry
+
+        assertEquals("AT180101", entry.student.studentCode)
+        assertEquals("at180101", entry.username)
+    }
+
+    @Test
+    fun preview_codesThatDifferOnlyByCaseAreDuplicates() {
+        val preview = preview(
+            header,
+            listOf("1", "Nguyễn Văn An", "at180101", "AT18A"),
+            listOf("2", "Trần Thị Bình", "AT180101", "AT18A")
+        )
+
+        assertEquals(ImportRowStatus.NEW, preview.rows[0].status)
+        assertEquals(ImportRowStatus.INVALID, preview.rows[1].status)
+        assertTrue(preview.rows[1].note.contains("Trùng mã sinh viên với dòng 2"))
+    }
+
+    @Test
+    fun preview_matchesAnExistingAccountByCodeIgnoringCase() {
+        val lower = preview(
+            header, listOf("1", "Nguyễn Văn An", "at180101", "AT18A"),
+            existing = ExistingAccounts(studentIdsByCode = mapOf("AT180101" to "7"))
+        )
+        val upperFromLowerKeys = preview(
+            header, listOf("1", "Nguyễn Văn An", "AT180101", "AT18A"),
+            existing = ExistingAccounts(studentIdsByCode = mapOf("at180101" to "7"))
+        )
+
+        assertEquals(ImportRowStatus.EXISTING, lower.rows[0].status)
+        assertEquals("7", lower.rows[0].existingId)
+        assertEquals(ImportRowStatus.EXISTING, upperFromLowerKeys.rows[0].status)
+    }
+
     // --- Reading the columns ---
 
     @Test

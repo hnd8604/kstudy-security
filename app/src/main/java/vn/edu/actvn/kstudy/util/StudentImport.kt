@@ -111,6 +111,8 @@ object StudentImport {
         val columns = columnsOf(rows[headerIndex])
         if (Column.CLASS !in columns) throw ImportFileException(NO_CLASS_COLUMN)
 
+        // Khóa mã sinh viên của tài khoản có sẵn cũng về chữ hoa, để so trùng không phân biệt hoa/thường
+        val existingByCode = existing.studentIdsByCode.mapKeys { StudentCodes.normalize(it.key) }
         val lineOfCode = HashMap<String, Int>()
         val lineOfUsername = HashMap<String, Int>()
         val lineOfEmail = HashMap<String, Int>()
@@ -121,7 +123,7 @@ object StudentImport {
             fun cell(column: Column): String = columns[column]?.let { row.getOrNull(it) }.orEmpty().clean()
 
             val name = cell(Column.FULL_NAME).ifEmpty { "${cell(Column.LAST_NAME)} ${cell(Column.FIRST_NAME)}".trim() }
-            val code = cell(Column.CODE)
+            val code = StudentCodes.normalize(cell(Column.CODE)) // chữ hoa như server
             // Empty rows, and notes under the list such as "Tổng số: 40 sinh viên"
             if (name.isEmpty() && code.isEmpty()) continue
             if (result.size == MAX_STUDENTS) throw ImportFileException(TOO_MANY)
@@ -154,7 +156,7 @@ object StudentImport {
                 )
             )
 
-            val codeKey = code.lowercase()
+            val codeKey = code // đã chuẩn hóa chữ hoa: so trùng không phân biệt hoa/thường
             val usernameKey = username.lowercase()
             val firstLineOfCode = if (code.isEmpty()) null else lineOfCode.putIfAbsent(codeKey, line)
             val firstLineOfUsername = if (username.isEmpty()) null else lineOfUsername.putIfAbsent(usernameKey, line)
@@ -166,7 +168,7 @@ object StudentImport {
                 "mã sinh viên".takeIf { code.isEmpty() },
                 "lớp".takeIf { className.isEmpty() }
             )
-            val existingId = existing.studentIdsByCode[codeKey]
+            val existingId = existingByCode[codeKey]
             val problem = when {
                 missing.isNotEmpty() -> "Thiếu ${missing.joinToString(", ")}"
                 firstLineOfCode != null -> "Trùng mã sinh viên với dòng $firstLineOfCode"

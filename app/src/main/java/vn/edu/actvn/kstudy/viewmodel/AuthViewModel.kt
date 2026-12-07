@@ -166,6 +166,8 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val outcome = auth.changePassword(currentPassword, newPassword)
             passwordErrorMessage = outcome.message
+            // Mật khẩu tạm đã hết hạn: không còn đường đi tiếp, đăng xuất cục bộ để màn đăng nhập hiện lại
+            if (outcome.result == PasswordChange.TEMP_EXPIRED) logout()
             if (outcome.result == PasswordChange.CHANGED) {
                 // Không đổi currentUser ở đây: LoginActivity mở màn chính khi nhận CHANGED (tránh mở hai lần)
                 deviceNotice = auth.cachedUser()?.takeIf { it.role == Role.STUDENT }?.let { registerDevice(it) }

@@ -1,5 +1,6 @@
 package vn.edu.actvn.kstudy.ui.teacher
 
+import vn.edu.actvn.kstudy.security.SecureScreen
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -22,6 +23,7 @@ import vn.edu.actvn.kstudy.data.model.LeaveRequest
 import vn.edu.actvn.kstudy.data.model.LeaveStatus
 import vn.edu.actvn.kstudy.ui.adapter.StudentAdapter
 import vn.edu.actvn.kstudy.ui.common.AttendanceViews
+import vn.edu.actvn.kstudy.ui.common.LeaveAttachmentOpener
 import vn.edu.actvn.kstudy.util.ScheduleUtils
 import vn.edu.actvn.kstudy.viewmodel.TeacherViewModel
 
@@ -33,6 +35,7 @@ class TeacherClassDetailFragment : Fragment() {
     private var schedule: String = ""
 
     private lateinit var viewModel: TeacherViewModel
+    private val attachmentOpener = LeaveAttachmentOpener(this)
     private lateinit var studentAdapter: StudentAdapter
 
 
@@ -53,6 +56,8 @@ class TeacherClassDetailFragment : Fragment() {
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
+        // Đơn nghỉ có lý do/minh chứng (có thể là dữ liệu sức khỏe): chặn chụp màn hình và ảnh đa nhiệm
+        SecureScreen.protect(this)
         arguments?.let {
             classId = it.getString("classId") ?: ""
             className = it.getString("className") ?: ""
@@ -125,7 +130,10 @@ class TeacherClassDetailFragment : Fragment() {
                 AttendanceViews.addEmptyNote(layoutLeaveRequests, "Chưa có đơn xin nghỉ nào.")
             }
             for (request in requests) {
-                AttendanceViews.addLeaveRequest(layoutLeaveRequests, request, forTeacher = true) { approve ->
+                AttendanceViews.addLeaveRequest(
+                    layoutLeaveRequests, request, forTeacher = true,
+                    onOpenAttachment = { attachment -> attachmentOpener.open(request, attachment) }
+                ) { approve ->
                     if (approve) viewModel.decideLeaveRequest(request, true) else askRejectNote(request)
                 }
             }
@@ -208,6 +216,8 @@ class TeacherClassDetailFragment : Fragment() {
             .setPositiveButton("Từ chối", null)
             .setNegativeButton("Hủy", null)
             .create()
+        // Ghi chú từ chối nói về lý do nghỉ (có thể là dữ liệu sức khỏe): không cho chụp/quay hộp thoại này
+        SecureScreen.protect(dialog)
         dialog.setOnShowListener {
             dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val note = input.text.toString().trim()
@@ -220,6 +230,12 @@ class TeacherClassDetailFragment : Fragment() {
             }
         }
         dialog.show()
+    }
+
+    // Quay lại màn (kể cả sau khi xem minh chứng ở app khác): dọn các tệp minh chứng tạm đã cũ
+    override fun onStart() {
+        super.onStart()
+        attachmentOpener.clearOld()
     }
 
     // Khung giờ học vẫn do lịch của lớp quyết định: ngoài giờ chỉ xem lại được phiên đang mở trên máy chủ

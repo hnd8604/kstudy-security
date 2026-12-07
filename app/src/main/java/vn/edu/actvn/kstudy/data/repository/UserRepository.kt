@@ -7,7 +7,8 @@ import vn.edu.actvn.kstudy.data.remote.Api
 import vn.edu.actvn.kstudy.data.remote.ApiUser
 
 // Kết quả của một lần đổi mật khẩu của chính mình
-enum class PasswordChange { CHANGED, WRONG_CURRENT, FAILED }
+// TEMP_EXPIRED: mật khẩu tạm đã hết hạn, phiên đã bị đăng xuất cục bộ, phải liên hệ admin để được cấp lại
+enum class PasswordChange { CHANGED, WRONG_CURRENT, TEMP_EXPIRED, FAILED }
 
 // Hồ sơ của CHÍNH người đăng nhập qua /api/me (id lấy từ token ở server, không gửi id trong thân).
 // Hàm lỗi ném ApiError với thông báo tiếng Việt của server.

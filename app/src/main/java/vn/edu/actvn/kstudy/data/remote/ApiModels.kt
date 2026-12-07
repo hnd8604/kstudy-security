@@ -25,6 +25,8 @@ data class ApiUser(
     val department: String = "",
     val degree: String = "",
     val subject: String = "",
+    // ISO-8601; chỉ có ở /api/admin/users*, rỗng nếu không có mật khẩu tạm đang chờ đổi
+    val temporaryPasswordExpiresAt: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("username", username).put("role", role.name).put("fullName", fullName)
@@ -53,6 +55,7 @@ data class ApiUser(
             department = o.optStringOrEmpty("department"),
             degree = o.optStringOrEmpty("degree"),
             subject = o.optStringOrEmpty("subject"),
+            temporaryPasswordExpiresAt = o.optStringOrEmpty("temporaryPasswordExpiresAt"),
         )
     }
 }
@@ -258,3 +261,24 @@ fun JSONObject.optStringOrNull(name: String): String? = if (isNull(name)) null e
 fun JSONObject.optStringOrEmpty(name: String): String = optStringOrNull(name).orEmpty()
 
 fun <T> JSONArray.mapObjects(transform: (JSONObject) -> T): List<T> = (0 until length()).map { transform(getJSONObject(it)) }
+
+// AdminDeviceResponse = DeviceResponse + thông tin chủ máy (GET /api/admin/devices/pending, /api/admin/users/{id}/devices)
+class ApiAdminDevice(
+    val id: Long,
+    val userId: Long,
+    val name: String,
+    val status: String,
+    val createdAt: String,
+    val username: String,
+    val fullName: String,
+    val studentCode: String,
+    val approvedAt: String,
+) {
+    companion object {
+        fun from(o: JSONObject) = ApiAdminDevice(
+            o.getLong("id"), o.optLong("userId"), o.optString("name"), o.optString("status"),
+            o.optStringOrEmpty("createdAt"), o.optStringOrEmpty("username"), o.optStringOrEmpty("fullName"),
+            o.optStringOrEmpty("studentCode"), o.optStringOrEmpty("approvedAt"),
+        )
+    }
+}

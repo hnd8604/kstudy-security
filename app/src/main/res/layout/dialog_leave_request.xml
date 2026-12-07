@@ -41,4 +41,21 @@
             android:maxLength="200"
             android:minLines="3" />
     </com.google.android.material.textfield.TextInputLayout>
+
+    <!-- Minh chứng (không bắt buộc): chọn bằng trình chọn tệp hệ thống, không cần quyền bộ nhớ -->
+    <Button
+        android:id="@+id/btnPickAttachments"
+        style="@style/Widget.Kstudy.Button.Outlined"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Đính kèm minh chứng" />
+
+    <TextView
+        android:id="@+id/tvLeaveAttachments"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="Tùy chọn: tối đa 3 tệp JPEG, PNG hoặc PDF, mỗi tệp tối đa 5 MB."
+        android:textAppearance="@style/TextAppearance.Kstudy.Caption" />
 </LinearLayout>

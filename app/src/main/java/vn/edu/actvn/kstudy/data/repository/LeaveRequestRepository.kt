@@ -1,11 +1,14 @@
 package vn.edu.actvn.kstudy.data.repository
 
 import org.json.JSONObject
+import vn.edu.actvn.kstudy.data.model.LeaveAttachment
 import vn.edu.actvn.kstudy.data.model.LeaveRequest
 import vn.edu.actvn.kstudy.data.remote.Api
+import vn.edu.actvn.kstudy.data.remote.ApiError
 import vn.edu.actvn.kstudy.data.remote.ApiLeaveRequest
 import vn.edu.actvn.kstudy.data.remote.FilePart
 import vn.edu.actvn.kstudy.util.ApiDates
+import vn.edu.actvn.kstudy.util.AttachmentRules
 
 // Đơn xin nghỉ qua backend (/api/leave-requests). Mọi hàm ném ApiError (thông báo tiếng Việt của server)
 // để ViewModel báo đúng nguyên nhân. Việc đổi trạng thái điểm danh khi duyệt đơn do SERVER làm, cùng transaction:
@@ -37,4 +40,18 @@ class LeaveRequestRepository {
         val json = Api.client().post("leave-requests/${apiId(request.id)}/$action", body)
         return ApiLeaveRequest.from(JSONObject(json)).toLeaveRequest()
     }
+
+    // Tải nội dung một tệp minh chứng (server ghi audit mỗi lượt). Tối đa MAX_DOWNLOAD_BYTES: vượt thì ApiError FILE_TOO_LARGE.
+    // Loại tệp lấy theo NỘI DUNG (JPEG/PNG/PDF), không tin Content-Type hay tên do server báo; sai thì từ chối.
+    suspend fun downloadAttachment(request: LeaveRequest, attachment: LeaveAttachment): DownloadedAttachment {
+        val bytes = Api.client().getBytes(
+            "leave-requests/${apiId(request.id)}/attachments/${apiId(attachment.id)}",
+            AttachmentRules.MAX_DOWNLOAD_BYTES
+        )
+        val type = AttachmentRules.sniffType(bytes)
+            ?: throw ApiError(0, "FILE_INVALID", "Tệp minh chứng không đúng định dạng nên không mở")
+        return DownloadedAttachment(bytes, type)
+    }
 }
+
+class DownloadedAttachment(val bytes: ByteArray, val contentType: String)

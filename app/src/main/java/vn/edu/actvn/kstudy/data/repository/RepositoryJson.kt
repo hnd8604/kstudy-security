@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import vn.edu.actvn.kstudy.data.model.PersonalInfo
 import vn.edu.actvn.kstudy.data.remote.Api
+import vn.edu.actvn.kstudy.data.remote.ApiError
 import vn.edu.actvn.kstudy.data.remote.ApiPage
 import vn.edu.actvn.kstudy.data.remote.mapObjects
 import vn.edu.actvn.kstudy.util.ApiDates
@@ -30,16 +31,23 @@ internal fun <T> parsePage(json: String, transform: (JSONObject) -> T): ApiPage<
     )
 }
 
-// Đọc hết các trang của một danh sách phân trang (size 100). Chặn ở MAX_PAGES để một máy chủ lỗi không làm app lặp vô hạn.
-internal suspend fun <T> fetchAllPages(path: String, transform: (JSONObject) -> T): List<T> {
+// Đọc hết các trang của một danh sách phân trang (pageSize mặc định 100; /attendance/overview chỉ cho tối đa 50). Chặn ở MAX_PAGES để một máy chủ lỗi không làm app lặp vô hạn.
+internal suspend fun <T> fetchAllPages(path: String, transform: (JSONObject) -> T): List<T> =
+    fetchAllPagesOfSize(path, PAGE_SIZE, transform)
+
+// pageSize chỉ là số phần tử XIN; server có thể kẹp nhỏ hơn (/attendance/overview: TEACHER/ADMIN tối đa 10). Phân trang
+// của server luôn tính theo size đã kẹp nên chỉ cần tăng chỉ số trang và dừng theo totalItems của phản hồi
+// (không giả định mỗi trang đủ pageSize phần tử). Lỗi (429 hết hạn mức, mất mạng...) ném ApiError ngay, không thử lại vô hạn.
+// Chạm MAX_PAGES mà vẫn chưa đủ thì báo lỗi, không trả danh sách thiếu (số liệu thống kê sẽ sai âm thầm).
+internal suspend fun <T> fetchAllPagesOfSize(path: String, pageSize: Int, transform: (JSONObject) -> T): List<T> {
     val all = ArrayList<T>()
     val separator = if ('?' in path) '&' else '?'
     for (page in 0 until MAX_PAGES) {
-        val result = parsePage(Api.client().get("$path${separator}page=$page&size=$PAGE_SIZE"), transform)
+        val result = parsePage(Api.client().get("$path${separator}page=$page&size=$pageSize"), transform)
         all += result.items
-        if (result.items.isEmpty() || all.size >= result.totalItems) break
+        if (result.items.isEmpty() || all.size >= result.totalItems) return all
     }
-    return all
+    throw ApiError(0, "TOO_MANY_PAGES", "Dữ liệu quá nhiều để tải một lần, vui lòng thử lại sau")
 }
 
 internal fun JSONArray.objects(): List<JSONObject> = mapObjects { it }

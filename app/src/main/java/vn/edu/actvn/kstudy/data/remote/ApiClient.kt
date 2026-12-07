@@ -93,7 +93,12 @@ class ApiClient(
                 if (epoch != startEpoch) throw ApiError.sessionExpired()
                 val before = store.refreshToken() ?: throw ApiError.sessionExpired()
                 execute("POST", path, jsonBody("POST", body), token).use { resp ->
-                    if (resp.code == 401) return@withLock null
+                    if (resp.code == 401) {
+                        // 401 vì mật khẩu tạm đã hết hạn không phải do access token cũ: báo ngay, không làm mới rồi thử lại
+                        val failure = errorOf(401, errorText(resp), null)
+                        if (failure.code == ApiError.TEMP_PASSWORD_EXPIRED) throw failure
+                        return@withLock null
+                    }
                     JSONObject(read(resp)).also {
                         if (!applyTokens(it, expectedRefresh = before)) throw ApiError.sessionExpired()
                     }
@@ -135,14 +140,24 @@ class ApiClient(
         }
     }
 
-    private suspend fun authed(method: String, path: String, body: RequestBody?): String = withContext(Dispatchers.IO) {
+    // Tải một tệp nhị phân (minh chứng đơn nghỉ) vào bộ nhớ, tối đa maxBytes: vượt thì dừng đọc và ném lỗi
+    // (không đọc vô hạn dù server trả gì). Cùng quy tắc token/401 như các lệnh khác.
+    suspend fun getBytes(path: String, maxBytes: Long): ByteArray =
+        authedCall("GET", path, null, "*/*") { readBytes(it, maxBytes) }
+
+    private suspend fun authed(method: String, path: String, body: RequestBody?): String =
+        authedCall(method, path, body, "application/json") { read(it) }
+
+    private suspend fun <T> authedCall(
+        method: String, path: String, body: RequestBody?, accept: String, parse: (Response) -> T
+    ): T = withContext(Dispatchers.IO) {
         val (startEpoch, current) = snapshot()
         val token = current ?: refresh(null, startEpoch)
-        val first = execute(method, path, body, token)
-        if (first.code != 401) return@withContext first.use { read(it) }
+        val first = execute(method, path, body, token, accept)
+        if (first.code != 401) return@withContext first.use { parse(it) }
         first.close()
         val renewed = refresh(token, startEpoch)
-        execute(method, path, body, renewed).use { second ->
+        execute(method, path, body, renewed, accept).use { second ->
             if (second.code == 401) {
                 authMutex.withLock {
                     synchronized(tokenLock) {
@@ -155,7 +170,7 @@ class ApiClient(
                 }
                 throw ApiError.sessionExpired()
             }
-            read(second)
+            parse(second)
         }
     }
 
@@ -208,12 +223,14 @@ class ApiClient(
         else -> null
     }
 
-    private fun execute(method: String, path: String, requestBody: RequestBody?, token: String?): Response {
+    private fun execute(
+        method: String, path: String, requestBody: RequestBody?, token: String?, accept: String = "application/json"
+    ): Response {
         require(!path.startsWith("/") && !path.contains("..")) { "Đường dẫn API không hợp lệ" }
         val request = Request.Builder()
             .url(base.resolve(path) ?: throw IllegalArgumentException("Đường dẫn API không hợp lệ"))
             .method(method, requestBody)
-            .header("Accept", "application/json")
+            .header("Accept", accept)
             .apply { if (token != null) header("Authorization", "Bearer $token") }
             .build()
         return try {
@@ -224,16 +241,49 @@ class ApiClient(
     }
 
     private fun read(resp: Response): String {
-        val text = try {
+        if (!resp.isSuccessful) throw errorOf(resp.code, errorText(resp), resp.header("Retry-After"))
+        return try {
             resp.body?.string().orEmpty()
         } catch (e: IOException) {
             throw ApiError.fromIo(e)
         }
-        if (resp.isSuccessful) return text
-        throw errorOf(resp.code, text, resp.header("Retry-After"))
     }
 
+    // Thân của phản hồi lỗi chỉ đọc tối đa MAX_ERROR_BODY: server (hay một proxy xen giữa) trả thân khổng lồ
+    // cũng không làm app nạp cả vào bộ nhớ. Phần đọc được đủ để lấy code/message.
+    private fun errorText(resp: Response): String = try {
+        resp.peekBody(MAX_ERROR_BODY).string()
+    } catch (e: IOException) {
+        throw ApiError.fromIo(e)
+    }
+
+    // Đọc thân nhị phân có giới hạn; lỗi HTTP thì chuyển thành ApiError như read()
+    private fun readBytes(resp: Response, maxBytes: Long): ByteArray {
+        if (!resp.isSuccessful) read(resp)
+        val declared = resp.body?.contentLength() ?: -1L
+        if (declared > maxBytes) throw tooLarge()
+        try {
+            val source = resp.body?.source() ?: return ByteArray(0)
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val n = source.read(buffer)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) throw tooLarge()
+                out.write(buffer, 0, n)
+            }
+            return out.toByteArray()
+        } catch (e: IOException) {
+            throw ApiError.fromIo(e)
+        }
+    }
+
+    private fun tooLarge() = ApiError(0, "FILE_TOO_LARGE", "Tệp tải về quá lớn nên bị từ chối")
+
     companion object {
+        private const val MAX_ERROR_BODY = 64L * 1024
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
         fun errorOf(status: Int, body: String, retryAfterHeader: String?): ApiError {
@@ -246,6 +296,7 @@ class ApiClient(
             val code = parsed?.optString("code").orEmpty().ifBlank { defaultCode(status) }
             val serverMessage = parsed?.optString("message").orEmpty().take(300)
             val message = when {
+                code == ApiError.TEMP_PASSWORD_EXPIRED -> ApiError.TEMP_PASSWORD_EXPIRED_MESSAGE
                 status == 429 -> "Bạn thao tác quá nhanh. Vui lòng thử lại sau ${retryAfter ?: 60} giây."
                 serverMessage.isNotBlank() -> serverMessage
                 status == 401 -> "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại"

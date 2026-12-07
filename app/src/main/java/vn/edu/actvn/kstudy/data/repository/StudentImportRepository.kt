@@ -14,6 +14,7 @@ import vn.edu.actvn.kstudy.util.ApiDates
 import vn.edu.actvn.kstudy.util.ExistingAccounts
 import vn.edu.actvn.kstudy.util.ImportConflicts
 import vn.edu.actvn.kstudy.util.ImportedStudent
+import vn.edu.actvn.kstudy.util.StudentCodes
 import vn.edu.actvn.kstudy.util.StudentImport
 
 // Import dừng giữa chừng: các lô trước đó ĐÃ tạo tài khoản (mật khẩu tạm chỉ có ở `created`, server không
@@ -48,7 +49,7 @@ class StudentImportRepository : StudentImportStore {
             usernames.add(user.username.trim().lowercase())
             if (user.email.isNotBlank()) emails.add(user.email.trim().lowercase())
             val code = user.studentCode.trim()
-            if (user.role == Role.STUDENT && code.isNotEmpty()) studentIdsByCode[code.lowercase()] = user.id.toString()
+            if (user.role == Role.STUDENT && code.isNotEmpty()) studentIdsByCode[StudentCodes.normalize(code)] = user.id.toString()
         }
         return ExistingAccounts(usernames, studentIdsByCode, emails)
     }
@@ -103,7 +104,7 @@ class StudentImportRepository : StudentImportStore {
     private fun rowJson(entry: ImportedStudent): JSONObject = JSONObject()
         .put("username", entry.username)
         .put("fullName", entry.student.name)
-        .put("studentCode", entry.student.studentCode)
+        .put("studentCode", StudentCodes.normalize(entry.student.studentCode))
         .putNullable("email", entry.student.personal.email)
         .putNullable("phone", entry.student.phone)
         .putNullable("gender", ApiDates.genderToApi(entry.student.personal.gender))

@@ -8,6 +8,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -194,7 +195,11 @@ class StatsViewModelTest {
 
     @Test
     fun analyzeClassWithAi_sendsTheClassDataAndPublishesTheCleanedAnswer() = runTest(mainDispatcherRule.dispatcher) {
-        ai.reply = { "**Tổng quan**: lớp đi học 80%." }
+        // AI trả lời bằng bí danh; app đổi lại thành họ tên (mã) khi hiển thị
+        ai.reply = { request ->
+            val alias = Regex("(SV\\d\\d): có mặt 2, muộn 1, vắng 2").find(request.context)!!.groupValues[1]
+            "**Tổng quan**: lớp đi học 80%. Cần lưu ý $alias."
+        }
         viewModel.loadClassReport("c1")
         advanceUntilIdle()
 
@@ -202,12 +207,15 @@ class StatsViewModelTest {
         assertEquals(AiAnalysisState.Loading, viewModel.aiAnalysis.value)
         advanceUntilIdle()
 
-        assertEquals(AiAnalysisState.Success("Tổng quan: lớp đi học 80%."), viewModel.aiAnalysis.value)
+        assertEquals(AiAnalysisState.Success("Tổng quan: lớp đi học 80%. Cần lưu ý Học sinh 3 (SV003)."), viewModel.aiAnalysis.value)
         val request = ai.requests.single()
         assertTrue(request.history.isEmpty())
         assertTrue(request.context.contains("Vắng quá 20% số buổi"))
         assertTrue(request.context.contains("Lớp \"Toán cao cấp A1\""))
-        assertTrue(request.context.contains("SV003 Học sinh 3: có mặt 2, muộn 1, vắng 2"))
+        // Gửi đi chỉ có bí danh, không có họ tên hay mã sinh viên
+        assertTrue(Regex("SV\\d\\d: có mặt 2, muộn 1, vắng 2").containsMatchIn(request.context))
+        assertFalse(request.context.contains("Học sinh 3"))
+        assertFalse(request.context.contains("SV003"))
         assertTrue(request.message.contains("3. Đề xuất"))
     }
 

@@ -14,6 +14,7 @@ import vn.edu.actvn.kstudy.data.model.ChatMessage
 import vn.edu.actvn.kstudy.data.model.Role
 import vn.edu.actvn.kstudy.data.remote.ApiError
 import vn.edu.actvn.kstudy.data.repository.AttendanceDataSource
+import vn.edu.actvn.kstudy.util.AiAliases
 import vn.edu.actvn.kstudy.util.AiPromptBuilder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -50,7 +51,12 @@ class AiChatViewModel(
     // Dữ liệu điểm danh dạng văn bản của cả cuộc hội thoại: tải một lần rồi dùng lại, vì mỗi lần tải là
     // 1 + (số lớp) yêu cầu mà server giới hạn 120 yêu cầu/phút. Làm mới khi quá DATA_TTL_MS hoặc khi xóa hội thoại.
     private var cachedData: String? = null
+    private var cachedUserLabel: String = ""
     private var cachedAt = 0L
+
+    // Bí danh học sinh (SV01...) của cuộc hội thoại: họ tên và mã sinh viên không bao giờ được gửi đi. Giữ nguyên khi
+    // cache dữ liệu làm mới (lịch sử đã gửi dùng các bí danh này); bỏ khi xóa hội thoại hoặc đổi tài khoản.
+    private var aliases = AiAliases()
 
     // Gọi mỗi lần mở màn hình đều an toàn: hội thoại được giữ trừ khi đổi sang tài khoản khác
     fun start(userId: String, role: Role, userName: String) {
@@ -61,6 +67,7 @@ class AiChatViewModel(
         this.role = role
         turns.clear()
         cachedData = null
+        aliases = AiAliases()
         _messages.value = listOf(ChatMessage(welcomeText(role, userName), fromUser = false))
         _suggestions.value = suggestionsFor(role)
         _isReady.value = true
@@ -82,15 +89,19 @@ class AiChatViewModel(
         viewModelScope.launch {
             val reply = try {
                 val data = dataForQuestion()
-                val context = AiPromptBuilder.chatContext(role, userName, today(), data)
+                val context = AiPromptBuilder.chatContext(role, cachedUserLabel, today(), data)
+                // Tên/mã sinh viên người dùng gõ trong câu hỏi cũng đổi sang bí danh trước khi gửi (sau khi dữ liệu đã
+                // nạp, vì bảng bí danh được lập từ dữ liệu); lịch sử gửi lại cũng là bản đã bí danh hóa
+                val sentQuestion = aliases.hide(question)
                 val answer = AiPromptBuilder.cleanReply(
-                    aiService.generate(context, turns.takeLast(MAX_HISTORY_TURNS), question)
+                    aiService.generate(context, turns.takeLast(MAX_HISTORY_TURNS), sentQuestion)
                 )
                 if (answer.isEmpty()) {
                     ChatMessage(EMPTY_ANSWER, fromUser = false, isError = true)
                 } else {
-                    turns.add(AiTurn(question, answer))
-                    ChatMessage(answer, fromUser = false)
+                    turns.add(AiTurn(sentQuestion, answer))
+                    // Hiển thị: bí danh -> họ tên (mã)
+                    ChatMessage(aliases.restore(answer), fromUser = false)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -111,8 +122,9 @@ class AiChatViewModel(
     fun clearConversation() {
         if (userId.isEmpty() || _isSending.value == true) return
         turns.clear()
-        // Cuộc hội thoại mới là lúc hợp lý để lấy lại dữ liệu mới nhất
+        // Cuộc hội thoại mới là lúc hợp lý để lấy lại dữ liệu mới nhất, và bí danh được cấp lại từ đầu
         cachedData = null
+        aliases = AiAliases()
         _messages.value = listOf(ChatMessage(welcomeText(role, userName), fromUser = false))
     }
 
@@ -127,10 +139,23 @@ class AiChatViewModel(
         return data
     }
 
+    // Văn bản dữ liệu gửi đi chỉ chứa bí danh học sinh. Sinh viên: tên của chính họ trong lời chào của context
+    // cũng là bí danh (họ là một học sinh trong dữ liệu).
     private suspend fun loadData(): String = when (role) {
-        Role.STUDENT -> AiPromptBuilder.studentData(userId, dataSource.getAttendanceForStudent(userId))
-        Role.TEACHER -> AiPromptBuilder.teacherData(dataSource.getAttendanceForTeacher(userId))
-        Role.ADMIN -> AiPromptBuilder.adminData(dataSource.getAllAttendance())
+        Role.STUDENT -> {
+            val classes = dataSource.getAttendanceForStudent(userId)
+            val own = classes.flatMap { it.students }.firstOrNull { it.id == userId }
+            cachedUserLabel = own?.let { aliases.aliasOf(it) } ?: ""
+            AiPromptBuilder.studentData(userId, classes, aliases)
+        }
+        Role.TEACHER -> {
+            cachedUserLabel = userName
+            AiPromptBuilder.teacherData(dataSource.getAttendanceForTeacher(userId), aliases)
+        }
+        Role.ADMIN -> {
+            cachedUserLabel = userName
+            AiPromptBuilder.adminData(dataSource.getAllAttendance(), aliases)
+        }
     }
 
     private fun append(message: ChatMessage) {

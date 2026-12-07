@@ -50,6 +50,45 @@ class AiPromptBuilderTest {
     }
 
     @Test
+    fun studentData_withAliases_hasNoRealNamesOrCodes() {
+        val aliases = AiAliases()
+        val data = AiPromptBuilder.studentData("s3", classes, aliases)
+
+        for (n in 1..3) {
+            assertFalse(data.contains("Học sinh $n"))
+            assertFalse(data.contains("SV00$n"))
+        }
+        // Chính học sinh này là SV01, rồi mọi sinh viên có trong dữ liệu đều có bí danh
+        assertEquals("Học sinh 3 (SV003)", aliases.restore("SV01"))
+        assertEquals(3, (1..3).count { aliases.restore("SV0$it") != "SV0$it" })
+    }
+
+    @Test
+    fun teacherData_withAliases_hasNoRealNamesOrCodes_andAliasesEveryStudent() {
+        val aliases = AiAliases()
+        val data = AiPromptBuilder.teacherData(classes, aliases)
+
+        for (n in 1..3) {
+            assertFalse(data.contains("Học sinh $n"))
+            assertFalse(data.contains("SV00$n"))
+        }
+        assertTrue(Regex("SV\\d\\d: có mặt 2, muộn 1, vắng 2").containsMatchIn(data))
+        assertEquals(3, (1..3).count { aliases.restore("SV0$it") != "SV0$it" })
+    }
+
+    @Test
+    fun adminData_withAliases_aliasesEveryStudentEvenThoseNotAtRisk() {
+        val aliases = AiAliases()
+        val data = AiPromptBuilder.adminData(classes, aliases)
+
+        for (n in 1..3) assertFalse(data.contains("Học sinh $n"))
+        // s1 (không có nguy cơ) không xuất hiện trong văn bản nhưng vẫn có bí danh để che tên khi người dùng gõ
+        val hidden = aliases.hide("Học sinh 1 vắng mấy buổi?")
+        assertTrue(Regex("^SV\\d\\d vắng mấy buổi\\?$").matches(hidden))
+        assertEquals("Học sinh 1 (SV001) vắng mấy buổi?", aliases.restore(hidden))
+    }
+
+    @Test
     fun studentData_ignoresTheOpenSession() {
         val data = AiPromptBuilder.studentData("s1", classes)
 

@@ -23,6 +23,7 @@ import vn.edu.actvn.kstudy.security.SecureScreen
 import vn.edu.actvn.kstudy.data.model.Student
 import vn.edu.actvn.kstudy.ui.adapter.StudentAdapter
 import vn.edu.actvn.kstudy.ui.common.FormFields
+import vn.edu.actvn.kstudy.util.StudentCodes
 import vn.edu.actvn.kstudy.ui.common.ListState
 import vn.edu.actvn.kstudy.ui.common.PersonalFields
 import vn.edu.actvn.kstudy.ui.common.ResetPasswordDialog
@@ -67,7 +68,13 @@ class ManageStudentsFragment : Fragment() {
                     viewModel.resetPassword(student.userId, student.name)
                 }
             },
-            actionText = "Đặt lại mật khẩu"
+            actionText = "Mật khẩu",
+            onDevicesClick = { student ->
+                parentFragmentManager.beginTransaction()
+                    .replace(R.id.adminFragmentContainer, AdminDevicesFragment.forStudent(student.userId, student.name))
+                    .addToBackStack(null)
+                    .commit()
+            }
         )
         rv.adapter = adapter
 
@@ -184,7 +191,7 @@ class ManageStudentsFragment : Fragment() {
         btnSave.setOnClickListener {
             val user = etUser.text.toString().trim()
             val name = etName.text.toString().trim()
-            val code = etCode.text.toString().trim()
+            val code = StudentCodes.normalize(etCode.text.toString())
             val className = etClass.text.toString().trim()
             val major = etMajor.text.toString().trim()
             val phone = etPhone.text.toString().trim()
@@ -256,7 +263,7 @@ class ManageStudentsFragment : Fragment() {
 
         btnSave.setOnClickListener {
             val name = etName.text.toString().trim()
-            val code = etCode.text.toString().trim()
+            val code = StudentCodes.normalize(etCode.text.toString())
             val className = etClass.text.toString().trim()
             val major = etMajor.text.toString().trim()
             val phone = etPhone.text.toString().trim()

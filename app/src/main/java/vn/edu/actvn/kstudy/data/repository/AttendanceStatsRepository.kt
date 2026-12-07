@@ -58,13 +58,18 @@ class AttendanceStatsRepository : AttendanceDataSource {
     private suspend fun classes(): List<CourseClass> =
         JSONArray(Api.client().get("classes")).mapObjects(ApiClass::from).map { it.toCourseClass() }
 
+    // Một yêu cầu cho mỗi 50 lớp (GET /api/attendance/overview) thay vì 1 + (số lớp) yêu cầu: admin nhiều lớp
+    // không chạm giới hạn 120 yêu cầu/phút. Sinh viên chỉ nhận bản ghi của chính mình.
     private suspend fun allMine(): List<ClassAttendanceData> =
-        JSONArray(Api.client().get("classes")).mapObjects(ApiClass::from).map { loadAttendance(it.id) }
+        fetchAllPagesOfSize("attendance/overview", OVERVIEW_PAGE_SIZE) { ApiClassAttendance.from(it) }.map { toData(it) }
 
     private suspend fun loadAttendance(classId: Long): ClassAttendanceData =
         toData(ApiClassAttendance.from(JSONObject(Api.client().get("classes/$classId/attendance"))))
 
     companion object {
+        // Tối đa của server cho /api/attendance/overview
+        private const val OVERVIEW_PAGE_SIZE = 50
+
         // Server chỉ trả bản ghi đã có; sinh viên chưa có bản ghi ở một buổi thì thiếu dòng (analyzer bỏ qua)
         internal fun toData(api: ApiClassAttendance): ClassAttendanceData {
             val students = api.students.map { it.toStudent() }

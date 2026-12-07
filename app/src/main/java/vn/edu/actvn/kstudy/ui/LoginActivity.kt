@@ -18,6 +18,7 @@ import vn.edu.actvn.kstudy.R
 import vn.edu.actvn.kstudy.data.model.Role
 import vn.edu.actvn.kstudy.data.model.User
 import vn.edu.actvn.kstudy.data.notification.NotificationCenter
+import vn.edu.actvn.kstudy.data.remote.ApiError
 import vn.edu.actvn.kstudy.data.repository.PasswordChange
 import vn.edu.actvn.kstudy.ui.admin.AdminMainActivity
 import vn.edu.actvn.kstudy.ui.common.ChangePasswordDialog
@@ -103,6 +104,11 @@ class LoginActivity : AppCompatActivity() {
                     if (notice != null) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
                 ).show()
                 viewModel.currentUser.value?.let { openMain(it) }
+            } else if (result == PasswordChange.TEMP_EXPIRED) {
+                // Đã đăng xuất cục bộ: đóng hộp thoại đổi mật khẩu và nói rõ lý do
+                passwordDialog?.dismiss()
+                passwordDialog = null
+                Toast.makeText(this, ApiError.TEMP_PASSWORD_EXPIRED_MESSAGE, Toast.LENGTH_LONG).show()
             } else {
                 passwordDialog?.setBusy(false)
                 Toast.makeText(

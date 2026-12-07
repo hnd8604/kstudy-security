@@ -37,6 +37,7 @@ class ApiAuthRepository {
         PasswordChangeOutcome(PasswordChange.CHANGED)
     } catch (e: ApiError) {
         if (e.code == "WRONG_PASSWORD") PasswordChangeOutcome(PasswordChange.WRONG_CURRENT, e.message)
+        else if (e.code == ApiError.TEMP_PASSWORD_EXPIRED) PasswordChangeOutcome(PasswordChange.TEMP_EXPIRED, e.message)
         else PasswordChangeOutcome(PasswordChange.FAILED, e.message)
     }
 

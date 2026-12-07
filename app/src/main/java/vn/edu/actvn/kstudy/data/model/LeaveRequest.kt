@@ -12,8 +12,13 @@ data class LeaveRequest(
     val status: String = LeaveStatus.PENDING,
     val createdAt: Long = 0L,
     val reviewNote: String = "", // ghi chú của giảng viên khi duyệt/từ chối
-    val attachmentNames: List<String> = emptyList() // tên các tệp minh chứng đã gửi kèm
-)
+    val attachments: List<LeaveAttachment> = emptyList() // tệp minh chứng đã gửi kèm (nội dung nằm ở server)
+) {
+    val attachmentNames: List<String> get() = attachments.map { it.fileName }
+}
+
+// Thông tin một tệp minh chứng; muốn xem thì tải qua GET /api/leave-requests/{id}/attachments/{attachmentId}
+data class LeaveAttachment(val id: String, val fileName: String, val contentType: String, val sizeBytes: Long)
 
 // Trạng thái của đơn xin nghỉ
 object LeaveStatus {

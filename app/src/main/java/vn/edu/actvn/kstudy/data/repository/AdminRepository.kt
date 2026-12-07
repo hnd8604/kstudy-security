@@ -14,6 +14,7 @@ import vn.edu.actvn.kstudy.data.remote.ApiStudentSummary
 import vn.edu.actvn.kstudy.data.remote.ApiUser
 import vn.edu.actvn.kstudy.data.remote.mapObjects
 import vn.edu.actvn.kstudy.util.ApiDates
+import vn.edu.actvn.kstudy.util.StudentCodes
 
 // Tài khoản vừa tạo hoặc vừa đặt lại mật khẩu: mật khẩu tạm do SERVER sinh, chỉ hiện một lần cho admin chép.
 // Không có toString để mật khẩu không lọt vào log/thông báo lỗi.
@@ -77,7 +78,7 @@ class AdminRepository {
             .put("username", username.trim())
             .put("role", Role.STUDENT.name)
             .put("fullName", student.name.trim())
-            .putNullable("studentCode", student.studentCode)
+            .putNullable("studentCode", StudentCodes.normalize(student.studentCode))
             .putPersonal(student.phone, student.personal)
             .putNullable("major", student.major)
             .putNullable("className", student.className)
@@ -87,7 +88,7 @@ class AdminRepository {
     suspend fun updateStudent(student: Student) {
         val body = JSONObject()
             .put("fullName", student.name.trim())
-            .putNullable("studentCode", student.studentCode)
+            .putNullable("studentCode", StudentCodes.normalize(student.studentCode))
             .putPersonal(student.phone, student.personal)
             .putNullable("major", student.major)
             .putNullable("className", student.className)

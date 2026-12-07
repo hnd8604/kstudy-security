@@ -13,6 +13,7 @@ import vn.edu.actvn.kstudy.data.ai.AiService
 import vn.edu.actvn.kstudy.data.ai.AiServiceException
 import vn.edu.actvn.kstudy.data.remote.ApiError
 import vn.edu.actvn.kstudy.data.repository.AttendanceDataSource
+import vn.edu.actvn.kstudy.util.AiAliases
 import vn.edu.actvn.kstudy.util.AiPromptBuilder
 import vn.edu.actvn.kstudy.util.AttendanceAnalyzer
 import vn.edu.actvn.kstudy.util.AttendanceReportBuilder
@@ -129,11 +130,15 @@ class StatsViewModel(
         _aiAnalysis.value = AiAnalysisState.Loading
         viewModelScope.launch {
             _aiAnalysis.value = try {
-                val answer = AiPromptBuilder.cleanReply(
-                    aiService.generate(
-                        AiPromptBuilder.classAnalysisContext(report),
-                        emptyList(),
-                        AiPromptBuilder.classAnalysisMessage()
+                // Họ tên và mã sinh viên không rời máy: gửi bí danh SV01... rồi thay lại trong câu trả lời
+                val aliases = AiAliases()
+                val answer = aliases.restore(
+                    AiPromptBuilder.cleanReply(
+                        aiService.generate(
+                            AiPromptBuilder.classAnalysisContext(report, aliases),
+                            emptyList(),
+                            AiPromptBuilder.classAnalysisMessage()
+                        )
                     )
                 )
                 if (answer.isEmpty()) AiAnalysisState.Error(AiChatViewModel.EMPTY_ANSWER) else AiAnalysisState.Success(answer)

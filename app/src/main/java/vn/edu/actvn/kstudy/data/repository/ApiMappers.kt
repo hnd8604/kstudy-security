@@ -3,6 +3,7 @@ package vn.edu.actvn.kstudy.data.repository
 import vn.edu.actvn.kstudy.data.model.AppNotification
 import vn.edu.actvn.kstudy.data.model.AttendanceSession
 import vn.edu.actvn.kstudy.data.model.CourseClass
+import vn.edu.actvn.kstudy.data.model.LeaveAttachment
 import vn.edu.actvn.kstudy.data.model.LeaveRequest
 import vn.edu.actvn.kstudy.data.model.PersonalInfo
 import vn.edu.actvn.kstudy.data.model.Student
@@ -58,6 +59,7 @@ internal fun ApiUser.toStudent() = Student(
     major = major,
     personal = toPersonalInfo(),
     enabled = enabled,
+    tempPasswordExpiresAt = ApiDates.instantToMillis(temporaryPasswordExpiresAt),
 )
 
 internal fun ApiUser.toTeacher() = Teacher(
@@ -70,6 +72,7 @@ internal fun ApiUser.toTeacher() = Teacher(
     degree = degree,
     personal = toPersonalInfo(),
     enabled = enabled,
+    tempPasswordExpiresAt = ApiDates.instantToMillis(temporaryPasswordExpiresAt),
 )
 
 internal fun ApiStudentSummary.toStudent() = Student(
@@ -115,7 +118,7 @@ internal fun ApiLeaveRequest.toLeaveRequest() = LeaveRequest(
     status = status,
     createdAt = ApiDates.instantToMillis(createdAt),
     reviewNote = reviewNote.orEmpty(),
-    attachmentNames = attachments.map { it.fileName },
+    attachments = attachments.map { LeaveAttachment(it.id.toString(), it.fileName, it.contentType, it.sizeBytes) },
 )
 
 internal fun ApiNotification.toAppNotification() = AppNotification(

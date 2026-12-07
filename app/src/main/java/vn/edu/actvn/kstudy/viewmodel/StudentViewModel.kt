@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import vn.edu.actvn.kstudy.data.location.DeviceLocation
 import vn.edu.actvn.kstudy.data.model.*
 import vn.edu.actvn.kstudy.data.remote.ApiError
+import vn.edu.actvn.kstudy.data.remote.FilePart
 import vn.edu.actvn.kstudy.data.remote.userMessage
 import vn.edu.actvn.kstudy.data.repository.ApiAuthRepository
 import vn.edu.actvn.kstudy.data.repository.CheckInRepository
@@ -17,6 +18,7 @@ import vn.edu.actvn.kstudy.data.repository.LeaveRequestRepository
 import vn.edu.actvn.kstudy.data.repository.StudentRepository
 import vn.edu.actvn.kstudy.security.DeviceIntegrity
 import vn.edu.actvn.kstudy.util.CheckInPayload
+import vn.edu.actvn.kstudy.util.AttachmentRules
 import vn.edu.actvn.kstudy.util.LeaveRequestRules
 
 class StudentViewModel(application: Application) : AndroidViewModel(application) {
@@ -155,15 +157,16 @@ class StudentViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // Gửi đơn cho một ngày của lớp. Id sinh viên lấy từ token ở server; server báo cho giảng viên của lớp.
-    fun submitLeaveRequest(studentId: String, classId: String, date: String, reason: String) {
+    // files: minh chứng đã kiểm loại/dung lượng ở AttachmentRules (tối đa 3 tệp)
+    fun submitLeaveRequest(studentId: String, classId: String, date: String, reason: String, files: List<FilePart> = emptyList()) {
         viewModelScope.launch {
             _leaveResult.value = try {
                 val existing = leaveRepository.getForStudent(studentId, classId)
-                val problem = LeaveRequestRules.problemWith(date, reason, existing)
+                val problem = LeaveRequestRules.problemWith(date, reason, existing) ?: AttachmentRules.problemWithCount(files.size)
                 if (problem != null) {
                     Pair(false, problem)
                 } else {
-                    leaveRepository.submit(LeaveRequest(classId = classId, studentId = studentId, date = date, reason = reason.trim()))
+                    leaveRepository.submit(LeaveRequest(classId = classId, studentId = studentId, date = date, reason = reason.trim()), files)
                     Pair(true, "Đã gửi đơn xin nghỉ, chờ giáo viên duyệt.")
                 }
             } catch (e: CancellationException) {

@@ -119,6 +119,20 @@ class ProfileFragment : Fragment() {
                     Toast.makeText(requireContext(), "Đổi mật khẩu thành công!", Toast.LENGTH_SHORT).show()
                 }
                 PasswordChange.WRONG_CURRENT -> passwordDialog?.showWrongCurrentPassword()
+                PasswordChange.TEMP_EXPIRED -> {
+                    // Đã đăng xuất cục bộ trong ViewModel: quay về màn đăng nhập kèm thông báo
+                    passwordDialog?.dismiss()
+                    passwordDialog = null
+                    NotificationCenter.signOut(requireContext())
+                    ReportSharer.clearAll(requireContext())
+                    Toast.makeText(
+                        requireContext(), vn.edu.actvn.kstudy.data.remote.ApiError.TEMP_PASSWORD_EXPIRED_MESSAGE, Toast.LENGTH_LONG
+                    ).show()
+                    val intent = Intent(requireActivity(), LoginActivity::class.java)
+                    intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                    startActivity(intent)
+                    requireActivity().finish()
+                }
                 PasswordChange.FAILED -> {
                     passwordDialog?.setBusy(false)
                     Toast.makeText(
