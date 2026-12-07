@@ -72,6 +72,13 @@ class TokenService(
 
         val user = users.findById(token.userId).orElse(null)
         if (user == null || !user.enabled) throw invalidToken()
+        // Tài khoản còn chờ đổi mật khẩu tạm mà hạn đã qua: không gia hạn phiên. Thu hồi đúng refresh token này (noRollbackFor giữ lại việc thu hồi), buộc đăng nhập lại
+        // (khi đó đăng nhập báo TEMP_PASSWORD_EXPIRED nếu mật khẩu tạm còn đúng).
+        if (user.tempPasswordExpired(now)) {
+            refreshTokens.revokeIfActive(token.id!!, now)
+            audit.log(AuditAction.REFRESH_DENIED, "USER", user.id, mapOf("reason" to "TEMP_PASSWORD_EXPIRED"), user.id, user.username)
+            throw invalidToken()
+        }
 
         // Xoay vòng NGUYÊN TỬ (S10): UPDATE ... WHERE revoked_at IS NULL. Hai request song song cùng một token: Postgres cho một request chạy
         // trước, request kia chờ khóa dòng rồi thấy revoked_at đã có và nhận 0 dòng. Chỉ MỘT request được cấp cặp token mới.

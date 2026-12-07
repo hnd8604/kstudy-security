@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import vn.edu.actvn.kstudy.api.device.dto.AdminDeviceResponse
 import vn.edu.actvn.kstudy.api.device.dto.DeviceResponse
 import vn.edu.actvn.kstudy.api.device.dto.RegisterDeviceRequest
 import vn.edu.actvn.kstudy.api.security.AuthUser
@@ -29,11 +30,20 @@ class DeviceController(private val deviceService: DeviceService) {
 @PreAuthorize("hasRole('ADMIN')")
 class AdminDeviceController(private val deviceService: DeviceService) {
     @GetMapping("/pending")
-    fun pending(): List<DeviceResponse> = deviceService.pending()
+    fun pending(): List<AdminDeviceResponse> = deviceService.pending()
 
     @PostMapping("/{id}/approve")
-    fun approve(@PathVariable id: Long): DeviceResponse = deviceService.approve(id)
+    fun approve(@PathVariable id: Long): AdminDeviceResponse = deviceService.approve(id)
 
     @PostMapping("/{id}/revoke")
-    fun revoke(@PathVariable id: Long): DeviceResponse = deviceService.revoke(id)
+    fun revoke(@PathVariable id: Long): AdminDeviceResponse = deviceService.revoke(id)
+}
+
+// Thiết bị của MỘT tài khoản cho màn admin (xem DeviceService.forUser)
+@RestController
+@RequestMapping("/api/admin/users")
+@PreAuthorize("hasRole('ADMIN')")
+class AdminUserDeviceController(private val deviceService: DeviceService) {
+    @GetMapping("/{id}/devices")
+    fun devices(@PathVariable id: Long): List<AdminDeviceResponse> = deviceService.forUser(id)
 }

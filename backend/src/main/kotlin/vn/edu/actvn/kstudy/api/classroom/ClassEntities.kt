@@ -7,6 +7,8 @@ import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.LockModeType
 import jakarta.persistence.Table
+import org.springframework.data.domain.Page
+import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
@@ -57,6 +59,16 @@ interface CourseClassRepository : JpaRepository<CourseClass, Long> {
     fun findByIdAndArchivedAtIsNull(id: Long): CourseClass?
     fun countByArchivedAtIsNull(): Long
 
+    // Phân trang cho GET /api/attendance/overview (Pageable mang theo thứ tự name, id)
+    fun findAllByArchivedAtIsNull(pageable: Pageable): Page<CourseClass>
+    fun findAllByTeacherIdAndArchivedAtIsNull(teacherId: Long, pageable: Pageable): Page<CourseClass>
+
+    @Query(
+        value = "select c from CourseClass c where c.archivedAt is null and c.id in (select m.classId from ClassMember m where m.studentId = :studentId)",
+        countQuery = "select count(c) from CourseClass c where c.archivedAt is null and c.id in (select m.classId from ClassMember m where m.studentId = :studentId)",
+    )
+    fun findPageForStudent(@Param("studentId") studentId: Long, pageable: Pageable): Page<CourseClass>
+
     @Query(
         """
         select c from CourseClass c
@@ -81,9 +93,20 @@ interface CourseClassRepository : JpaRepository<CourseClass, Long> {
 }
 
 interface ClassMemberRepository : JpaRepository<ClassMember, Long> {
+    // Sĩ số của nhiều lớp trong MỘT truy vấn (không N+1)
+    interface MemberCount {
+        val classId: Long
+        val total: Long
+    }
+
     fun existsByClassIdAndStudentId(classId: Long, studentId: Long): Boolean
     fun findByClassIdAndStudentId(classId: Long, studentId: Long): ClassMember?
     fun countByClassId(classId: Long): Long
+    fun findAllByClassIdIn(classIds: Collection<Long>): List<ClassMember>
+    fun findAllByClassIdInAndStudentId(classIds: Collection<Long>, studentId: Long): List<ClassMember>
+
+    @Query("select m.classId as classId, count(m) as total from ClassMember m where m.classId in :classIds group by m.classId")
+    fun countByClassIds(@Param("classIds") classIds: Collection<Long>): List<MemberCount>
 
     @Query("select m.classId from ClassMember m where m.studentId = :studentId")
     fun findClassIdsByStudentId(@Param("studentId") studentId: Long): List<Long>

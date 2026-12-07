@@ -47,6 +47,7 @@ services:
       APP_QR_SECRET: ${APP_QR_SECRET:?Chưa có APP_QR_SECRET, hãy chạy ./scripts/gen-secrets.sh}
       APP_ALLOW_SELF_REGISTER: ${APP_ALLOW_SELF_REGISTER:-false}
       APP_REJECT_DEVELOPER_OPTIONS: ${APP_REJECT_DEVELOPER_OPTIONS:-false}
+      APP_TEMP_PASSWORD_TTL: ${APP_TEMP_PASSWORD_TTL:-72h}
       # Trợ lý AI (proxy Gemini): rỗng = tắt (503 AI_DISABLED). Khóa không nằm trong APK, chỉ ở máy chủ.
       APP_GEMINI_API_KEY: ${APP_GEMINI_API_KEY:-}
       APP_GEMINI_MODEL: ${APP_GEMINI_MODEL:-}

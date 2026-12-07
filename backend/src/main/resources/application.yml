@@ -98,6 +98,8 @@ app:
   security:
     max-failed-logins: 5
     lock-duration: 15m
+    # Hạn dùng của mật khẩu tạm do server sinh (tạo tài khoản, đặt lại, import); hết hạn thì không đăng nhập được, admin phải cấp lại
+    temp-password-ttl: ${APP_TEMP_PASSWORD_TTL:72h}
     allow-self-register: ${APP_ALLOW_SELF_REGISTER:false}
     max-clock-skew: 60s
     max-location-accuracy-meters: 150

@@ -31,6 +31,8 @@ class UserRateLimitFilter(props: AppProperties, clock: Clock) : OncePerRequestFi
     private val aiMinute = FixedWindowRateLimiter(props.rateLimit.aiPerMinute, minute, clock, maxKeys, "user-ai-minute")
     private val aiDay = FixedWindowRateLimiter(props.rateLimit.aiPerDay, Duration.ofDays(1), clock, maxKeys, "user-ai-day")
     private val import = FixedWindowRateLimiter(props.rateLimit.importPerMinute, minute, clock, maxKeys, "user-import")
+    // Bước 16: tổng hợp điểm danh nhiều lớp, cộng thêm vào trần chung
+    private val overview = FixedWindowRateLimiter(props.rateLimit.overviewPerMinute, minute, clock, maxKeys, "user-overview")
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         val user = AuthUser.current()
@@ -55,6 +57,7 @@ class UserRateLimitFilter(props: AppProperties, clock: Clock) : OncePerRequestFi
             path == AI_CHAT_PATH && !aiMinute.tryAcquire(key) -> aiMinute
             path == AI_CHAT_PATH && !aiDay.tryAcquire(key) -> aiDay
             path == IMPORT_PATH && !import.tryAcquire(key) -> import
+            path == OVERVIEW_PATH && !overview.tryAcquire(key) -> overview
             else -> null
         }
         if (blocked != null) {
@@ -70,5 +73,6 @@ class UserRateLimitFilter(props: AppProperties, clock: Clock) : OncePerRequestFi
     private companion object {
         const val AI_CHAT_PATH = "/api/ai/chat"
         const val IMPORT_PATH = "/api/admin/users/import"
+        const val OVERVIEW_PATH = "/api/attendance/overview"
     }
 }

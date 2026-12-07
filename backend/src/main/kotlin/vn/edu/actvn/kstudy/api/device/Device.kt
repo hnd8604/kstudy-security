@@ -39,6 +39,7 @@ interface DeviceRepository : JpaRepository<Device, Long> {
     fun findAllByUserIdAndStatus(userId: Long, status: DeviceStatus): List<Device>
     fun findAllByUserIdAndStatusNotOrderByCreatedAtDesc(userId: Long, status: DeviceStatus): List<Device>
     fun findAllByStatusOrderByCreatedAt(status: DeviceStatus): List<Device>
+    fun findAllByUserIdOrderByCreatedAtDescIdDesc(userId: Long): List<Device>
     fun existsByUserId(userId: Long): Boolean
     fun findFirstByPublicKeyAndStatusNotAndUserIdNot(publicKey: String, status: DeviceStatus, userId: Long): Device?
     fun findFirstByPublicKeyAndStatusNot(publicKey: String, status: DeviceStatus): Device?

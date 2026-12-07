@@ -91,6 +91,14 @@ class User(
     @Column(name = "must_change_password", nullable = false)
     var mustChangePassword: Boolean = false
 
+    // V9: hạn dùng của mật khẩu tạm do server sinh (null = không hết hạn). CHỈ ĐỌC từ entity về sau (updatable = false): UPDATE trong UserRepository (đổi/đặt lại mật khẩu)
+    // là nơi duy nhất đổi nó sau khi tạo, entity cũ ghi lại không bao giờ đè hạn mới.
+    @Column(name = "temp_password_expires_at", updatable = false)
+    var tempPasswordExpiresAt: Instant? = null
+
+    // Mật khẩu tạm còn chờ đổi mà đã quá hạn. Hạn đúng bằng `now` cũng tính là hết hạn.
+    fun tempPasswordExpired(now: Instant): Boolean = mustChangePassword && tempPasswordExpiresAt?.let { !it.isAfter(now) } == true
+
     @Column(name = "failed_attempts", nullable = false)
     var failedAttempts: Int = 0
 

@@ -98,6 +98,16 @@ class AppRolePrivilegesTest : IntegrationTest() {
         }
     }
 
+    // V9 (bước 16): student_code_conflicts chỉ cho DBA đọc; role ứng dụng không đọc/ghi/xóa được dù ALTER DEFAULT PRIVILEGES của V3 tự cấp quyền cho bảng mới
+    @Test
+    fun `bang student_code_conflicts cua V9 khong cap quyen nao cho role ung dung`() {
+        asAppRole { c ->
+            assertDenied(c, "SELECT * FROM student_code_conflicts")
+            assertDenied(c, "INSERT INTO student_code_conflicts (user_id, old_code) VALUES (1, 'x')")
+            assertDenied(c, "DELETE FROM student_code_conflicts")
+        }
+    }
+
     @Test
     fun `bang tao sau nay do role chu so huu tao cung tu dong duoc cap quyen doc ghi (ALTER DEFAULT PRIVILEGES)`() {
         jdbc.execute("CREATE TABLE tmp_future_table (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, v text)")

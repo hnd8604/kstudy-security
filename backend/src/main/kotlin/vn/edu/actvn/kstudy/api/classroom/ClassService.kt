@@ -170,11 +170,14 @@ class ClassService(
     // Dùng chung với ClassAttendanceService
     fun toResponse(course: CourseClass): ClassResponse = toResponses(listOf(course)).single()
 
-    private fun toResponses(list: List<CourseClass>): List<ClassResponse> {
-        val teacherNames = users.findAllById(list.map { it.teacherId }.distinct()).associate { it.id to it.fullName }
+    // Tên giảng viên và sĩ số lấy bằng MỘT truy vấn gộp cho cả danh sách (không N+1)
+    fun toResponses(list: List<CourseClass>): List<ClassResponse> {
+        if (list.isEmpty()) return emptyList()
+        val teacherNames = users.findSummariesByIds(list.map { it.teacherId }.distinct()).associate { it.id to it.fullName }
+        val counts = members.countByClassIds(list.map { it.id!! }).associate { it.classId to it.total }
         return list.map {
             ClassResponse(
-                it.id!!, it.name, it.academicYear, it.room, it.teacherId, teacherNames[it.teacherId], members.countByClassId(it.id!!),
+                it.id!!, it.name, it.academicYear, it.room, it.teacherId, teacherNames[it.teacherId], counts[it.id!!] ?: 0L,
                 it.schedule, it.startDate, it.endDate, it.absencePenalty,
             )
         }

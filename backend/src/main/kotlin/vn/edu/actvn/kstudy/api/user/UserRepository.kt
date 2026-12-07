@@ -23,6 +23,11 @@ interface UserRepository : JpaRepository<User, Long> {
     fun findByEmailLookup(emailLookup: String): User?
     fun findByStudentCode(studentCode: String): User?
 
+    // Projection NHẸ (không nạp entity): chỉ các cột cần hiển thị, nên KHÔNG giải mã email/điện thoại/ngày sinh/địa chỉ (AES-GCM) của hàng trăm người cho mỗi trang danh sách.
+    // Dùng cho danh sách sinh viên/tên giảng viên của overview và dữ liệu điểm danh theo lớp.
+    @Query("select new vn.edu.actvn.kstudy.api.classroom.dto.StudentSummary(u.id, u.username, u.fullName, u.studentCode) from User u where u.id in :ids")
+    fun findSummariesByIds(@Param("ids") ids: Collection<Long>): List<vn.edu.actvn.kstudy.api.classroom.dto.StudentSummary>
+
     // Thống kê admin: chỉ tài khoản đang bật
     fun countByRoleAndEnabledTrue(role: Role): Long
 
@@ -87,7 +92,7 @@ interface UserRepository : JpaRepository<User, Long> {
     // Tăng version như một lần sửa entity, nên một lượt sửa bằng entity đang chạy dở sẽ gặp xung đột thay vì ghi đè.
     @Query(
         """
-        UPDATE users SET password_hash = :hash, must_change_password = FALSE, failed_attempts = 0, version = version + 1, token_version = token_version + 1
+        UPDATE users SET password_hash = :hash, must_change_password = FALSE, temp_password_expires_at = NULL, failed_attempts = 0, version = version + 1, token_version = token_version + 1
         WHERE id = :id AND version = :version AND enabled = TRUE
           AND (locked_until IS NULL OR locked_until <= :now)
         RETURNING id
@@ -107,13 +112,13 @@ interface UserRepository : JpaRepository<User, Long> {
     // cột không đổi so với bản đã đọc không được ghi, và tài khoản bị khóa/tăng bộ đếm SAU lúc admin đọc vẫn còn khóa sau khi admin "đặt lại".
     @Query(
         """
-        UPDATE users SET password_hash = :hash, must_change_password = TRUE, failed_attempts = 0, locked_until = NULL, version = version + 1, token_version = token_version + 1
+        UPDATE users SET password_hash = :hash, must_change_password = TRUE, temp_password_expires_at = :expires, failed_attempts = 0, locked_until = NULL, version = version + 1, token_version = token_version + 1
         WHERE id = :id
         RETURNING id
         """,
         nativeQuery = true,
     )
-    fun resetPasswordByAdmin(@Param("id") id: Long, @Param("hash") hash: String): Long?
+    fun resetPasswordByAdmin(@Param("id") id: Long, @Param("hash") hash: String, @Param("expires") expires: Instant): Long?
 
     @Query(
         """

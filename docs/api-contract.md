@@ -255,3 +255,38 @@ Server xóa thông báo cũ hơn 90 ngày (job `@Scheduled` mỗi ngày). App h�
 | 422 | `AI_BLOCKED` | Bộ lọc an toàn của Gemini chặn |
 | 503 | `AI_DISABLED`, `AI_BUSY` | Trợ lý AI chưa cấu hình / tạm thời không phản hồi |
 | 503 | `IMPORT_BUSY` | Đang có một lượt import khác chạy (kèm `Retry-After`) |
+
+## Bước 16: hạn mật khẩu tạm, duyệt thiết bị, mã sinh viên, tổng hợp điểm danh
+
+### Mật khẩu tạm có hạn dùng (V9)
+
+- `users.temp_password_expires_at TIMESTAMPTZ`: đặt = now + `app.security.temp-password-ttl` (mặc định `72h`, env `APP_TEMP_PASSWORD_TTL`) mỗi khi server sinh mật khẩu tạm (tạo tài khoản, đặt lại mật khẩu, import); xóa về NULL khi người dùng đổi mật khẩu. Migration V9: tài khoản đang `must_change_password = true` nhận hạn now + **72h cố định** (migration KHÔNG đọc `APP_TEMP_PASSWORD_TTL`; muốn hạn khác thì admin đặt lại mật khẩu sau khi nâng cấp).
+- `POST /api/auth/login`: mật khẩu **đúng** nhưng là mật khẩu tạm đã hết hạn → **401** `TEMP_PASSWORD_EXPIRED` ("Mật khẩu tạm đã hết hạn, hãy liên hệ quản trị viên để được cấp lại"); không cấp token, không cộng bộ đếm sai, audit `LOGIN_FAILED` với `reason = TEMP_PASSWORD_EXPIRED`. Mật khẩu sai vẫn trả 401 như cũ (không lộ trạng thái hết hạn cho người không biết mật khẩu).
+- `POST /api/auth/refresh` của tài khoản còn `must_change_password` mà mật khẩu tạm đã hết hạn → 401 `INVALID_REFRESH_TOKEN` (thu hồi refresh token đó, audit `REFRESH_DENIED` với `reason = TEMP_PASSWORD_EXPIRED`; app đăng nhập lại và sẽ nhận `TEMP_PASSWORD_EXPIRED` nếu mật khẩu tạm còn đúng). `POST /api/auth/change-password` khi đã hết hạn → 401 `TEMP_PASSWORD_EXPIRED` (kiểm sau khi mật khẩu hiện tại đúng; mật khẩu hiện tại sai vẫn 400 `WRONG_PASSWORD` và tính bộ đếm sai, không lộ hạn). Hạn "hết" tính khi `now >= temp_password_expires_at`. Hạn NULL nghĩa là không có hạn: chỉ gặp ở mật khẩu do chính người dùng đặt hoặc tài khoản tạo ngoài các đường sinh mật khẩu tạm của server (dữ liệu mẫu/seed); mọi mật khẩu tạm do server sinh luôn có hạn.
+- `UserResponse` (chỉ ở `/api/admin/users*`) thêm `temporaryPasswordExpiresAt` (null nếu không có) để admin biết cần cấp lại. Cùng một DTO nên `/api/me` và phản hồi đăng nhập vẫn có khóa này nhưng luôn là `null`.
+
+### Duyệt thiết bị (màn admin)
+
+- `GET /api/admin/devices/pending` và mọi phản hồi của `/api/admin/devices/*` trả `AdminDeviceResponse` = `DeviceResponse` + `username`, `fullName`, `studentCode`, `approvedAt`. Không có khóa công khai của thiết bị.
+- `GET /api/admin/users/{id}/devices` (ADMIN): mọi thiết bị của tài khoản đó (mới nhất trước, gồm `REVOKED`), dạng `AdminDeviceResponse`. Tài khoản không có: 404.
+- Duyệt máy mới khi tài khoản đã có máy `ACTIVE` (hành vi sẵn có, giữ nguyên): `POST /api/admin/devices/{id}/approve` tự thu hồi máy cũ rồi kích hoạt máy mới, audit `DEVICE_APPROVED` ghi `revokedDeviceId`. App phải hỏi xác nhận trước khi duyệt nếu tài khoản còn máy `ACTIVE`.
+
+### Mã sinh viên không phân biệt hoa/thường
+
+- Server chuẩn hóa `studentCode` về **chữ hoa** khi tạo, sửa, import. V9: đưa dữ liệu cũ về chữ hoa và thêm chỉ mục duy nhất trên `upper(student_code)`; nếu dữ liệu cũ trùng khi bỏ hoa/thường thì bản `id` nhỏ nhất giữ mã, các bản còn lại bị đặt `student_code = NULL`. Các mã bị gỡ được lưu trong bảng `student_code_conflicts(user_id, old_code, migrated_at)` (không cấp quyền cho role ứng dụng: chỉ DBA đọc bằng quyền chủ sở hữu) để admin biết nhập lại mã nào cho tài khoản nào.
+- Trùng mã khác hoa/thường: 409 như trùng mã hiện tại (`DUPLICATE_STUDENT_CODE` / `STUDENT_CODE_TAKEN` / `IMPORT_CONFLICT`), kể cả khi hai yêu cầu đua nhau và chỉ vấp chỉ mục duy nhất lúc ghi (không rơi về `CONFLICT` chung).
+
+### Tổng hợp điểm danh nhiều lớp
+
+- `GET /api/attendance/overview?page=&size=` (STUDENT, TEACHER, ADMIN): phân trang (`size` mặc định 20; tối đa 50 với STUDENT, tối đa **10** với TEACHER/ADMIN vì mỗi lớp kèm toàn bộ phiên và bản ghi; vượt thì bị kẹp, phân trang tính theo `size` đã kẹp; có hạn mức riêng 30 lần/phút/người dùng) danh sách các lớp người gọi được xem (admin: mọi lớp chưa xóa; giảng viên: lớp mình dạy; sinh viên: lớp mình học), sắp theo tên lớp rồi id; `size` vượt trần theo vai trò bị kẹp về trần đó (nhỏ hơn 1 về 1, `page` âm về 0, `page` > 10000: 400 `INVALID_PAGE`); mỗi phần tử cùng dạng với `GET /api/classes/{classId}/attendance` (sinh viên chỉ có bản ghi của mình). Trả `PageResponse` như các endpoint phân trang khác. App dùng thay cho việc gọi từng lớp (thống kê hệ thống, thống kê sinh viên, ngữ cảnh trợ lý AI).
+
+### Mã lỗi mới
+
+| HTTP | `code` | Khi nào |
+|---|---|---|
+| 401 | `TEMP_PASSWORD_EXPIRED` | Đăng nhập/đổi mật khẩu bằng mật khẩu tạm đã hết hạn |
+
+### Phía app (không đổi API)
+
+- Trợ lý AI: `context` thay họ tên và mã sinh viên bằng bí danh (`SV01`, `SV02`, …) trước khi gửi; app thay bí danh trở lại trong câu trả lời hiển thị. Dữ liệu trong `context` không chứa họ tên/mã sinh viên. Câu hỏi người dùng tự gõ được thay ở mức cố gắng: app gán bí danh cho mọi sinh viên có trong dữ liệu, khớp cả họ tên đầy đủ, bản bỏ dấu, mã sinh viên và tên riêng khi tên đó chỉ thuộc một sinh viên; cách gõ khác (biệt danh, gõ sai) vẫn có thể lọt. Tên giảng viên và tên lớp vẫn nằm trong `context`.
+- Đơn nghỉ: chọn tối đa 3 tệp JPEG/PNG/PDF ≤ 5 MB bằng trình chọn tệp hệ thống (không xin quyền bộ nhớ); giảng viên xem minh chứng qua `GET /api/leave-requests/{id}/attachments/{attachmentId}`, tệp tải về để trong `cacheDir/attachments/` và bị xóa khi đóng màn xem / đăng xuất.

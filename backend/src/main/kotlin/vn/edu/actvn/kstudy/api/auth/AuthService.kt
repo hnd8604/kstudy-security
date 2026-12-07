@@ -1,5 +1,6 @@
 package vn.edu.actvn.kstudy.api.auth
 
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
@@ -12,6 +13,7 @@ import vn.edu.actvn.kstudy.api.auth.dto.LoginRequest
 import vn.edu.actvn.kstudy.api.auth.dto.RegisterRequest
 import vn.edu.actvn.kstudy.api.auth.dto.TokenResponse
 import vn.edu.actvn.kstudy.api.common.ApiException
+import vn.edu.actvn.kstudy.api.common.Constraints
 import vn.edu.actvn.kstudy.api.common.GlobalExceptionHandler
 import vn.edu.actvn.kstudy.api.config.AppProperties
 import vn.edu.actvn.kstudy.api.crypto.CryptoService
@@ -85,6 +87,32 @@ class AuthService(
             throw badCredentials()
         }
 
+        // Mật khẩu ĐÚNG (bcrypt ở trên) nhưng là mật khẩu tạm đã hết hạn: tới đây mới được nói ra (người sai mật khẩu đã bị 401 thường ở trên, không biết gì về hạn).
+        // Không cộng bộ đếm sai (mật khẩu đúng), không đụng bộ đếm/khóa, không cấp token; chỉ ghi audit. Kiểm trong transaction ngắn trên dòng ĐỌC LẠI: admin có thể vừa đặt lại
+        // mật khẩu/khóa tài khoản trong lúc bcrypt chạy (hạn mới đi cùng mật khẩu mới), khi đó theo đúng nhánh CHANGED_DURING_LOGIN như đăng nhập thường.
+        if (user.enabled && user.tempPasswordExpired(now)) {
+            val expired = shortTx.execute {
+                val fresh = users.findById(user.id!!).orElse(null)
+                when {
+                    fresh == null -> false
+                    !fresh.enabled -> {
+                        // Bị vô hiệu hóa đúng lúc bcrypt chạy: ghi như nhánh DISABLED thường (không báo hết hạn cho tài khoản đã khóa)
+                        audit.log(AuditAction.LOGIN_FAILED, "USER", user.id, mapOf("reason" to "DISABLED"), user.id, user.username)
+                        false
+                    }
+                    fresh.passwordHash != user.passwordHash || fresh.lockedUntil?.isAfter(now) == true -> {
+                        audit.log(AuditAction.LOGIN_FAILED, "USER", user.id, mapOf("reason" to "CHANGED_DURING_LOGIN"), user.id, user.username)
+                        false
+                    }
+                    else -> {
+                        audit.log(AuditAction.LOGIN_FAILED, "USER", user.id, mapOf("reason" to "TEMP_PASSWORD_EXPIRED"), user.id, user.username)
+                        true
+                    }
+                }
+            } == true
+            throw if (expired) tempPasswordExpired() else badCredentials()
+        }
+
         val issued = shortTx.execute {
             if (!user.enabled) {
                 audit.log(AuditAction.LOGIN_FAILED, "USER", user.id, mapOf("reason" to "DISABLED"), user.id, user.username)
@@ -141,18 +169,24 @@ class AuthService(
             throw ApiException.forbidden("REGISTRATION_DISABLED", "Hệ thống không cho phép tự đăng ký, hãy liên hệ quản trị viên")
         }
         if (users.existsByUsername(req.username)) throw ApiException.conflict("USERNAME_TAKEN", "Tên đăng nhập đã tồn tại")
-        if (users.existsByStudentCode(req.studentCode)) throw ApiException.conflict("STUDENT_CODE_TAKEN", "Mã sinh viên đã tồn tại")
+        val studentCode = req.studentCode.trim().uppercase() // không phân biệt hoa/thường
+        if (users.existsByStudentCode(studentCode)) throw ApiException.conflict("STUDENT_CODE_TAKEN", "Mã sinh viên đã tồn tại")
         PasswordPolicy.validate(req.password, req.username)
 
-        val user = users.save(
+        val user = try {
+            users.saveAndFlush(
             User(
                 username = req.username,
                 passwordHash = passwordEncoder.encode(req.password)!!,
                 role = Role.STUDENT,
                 fullName = req.fullName.trim(),
-                studentCode = req.studentCode,
+                studentCode = studentCode,
             ).apply { createdAt = clock.instant() }
-        )
+            )
+        } catch (e: DataIntegrityViolationException) {
+            if (Constraints.isStudentCode(e)) throw ApiException.conflict("STUDENT_CODE_TAKEN", "Mã sinh viên đã tồn tại")
+            throw e
+        }
         audit.log(AuditAction.USER_CREATED, "USER", user.id, mapOf("selfRegistered" to true), user.id, user.username)
         return UserResponse.from(user)
     }
@@ -179,6 +213,14 @@ class AuthService(
             recordFailedPassword(user, now, AuditAction.PASSWORD_CHANGE_FAILED)
             throw ApiException.badRequest("WRONG_PASSWORD", "Mật khẩu hiện tại không đúng")
         }
+        // Mật khẩu tạm đã hết hạn thì không dùng được nữa, kể cả để đổi mật khẩu (kiểm SAU khi mật khẩu hiện tại đúng: người không biết mật khẩu chỉ nhận WRONG_PASSWORD, và
+        // không cộng bộ đếm sai). Phải nhờ admin cấp lại.
+        if (user.tempPasswordExpired(now)) {
+            shortTx.executeWithoutResult {
+                audit.log(AuditAction.PASSWORD_CHANGE_FAILED, "USER", user.id, mapOf("reason" to "TEMP_PASSWORD_EXPIRED"), user.id, user.username)
+            }
+            throw tempPasswordExpired()
+        }
         if (req.currentPassword == req.newPassword) {
             throw ApiException.badRequest("SAME_PASSWORD", "Mật khẩu mới phải khác mật khẩu hiện tại")
         }
@@ -199,6 +241,11 @@ class AuthService(
             tokens.issue(users.findById(user.id!!).orElseThrow { ApiException.notFound("Không tìm thấy người dùng") })
         }!!
     }
+
+    private fun tempPasswordExpired() = ApiException.unauthorized(
+        "TEMP_PASSWORD_EXPIRED",
+        "Mật khẩu tạm đã hết hạn, hãy liên hệ quản trị viên để được cấp lại",
+    )
 
     // Một thông báo chung cho mọi trường hợp: không cho biết tài khoản có tồn tại hay đang bị khóa
     private fun badCredentials() = ApiException.unauthorized(

@@ -13,6 +13,7 @@ import vn.edu.actvn.kstudy.api.classroom.ClassMember
 import vn.edu.actvn.kstudy.api.classroom.ClassMemberRepository
 import vn.edu.actvn.kstudy.api.classroom.CourseClassRepository
 import vn.edu.actvn.kstudy.api.common.ApiException
+import vn.edu.actvn.kstudy.api.config.AppProperties
 import vn.edu.actvn.kstudy.api.crypto.CryptoService
 import vn.edu.actvn.kstudy.api.crypto.Randoms
 import vn.edu.actvn.kstudy.api.user.dto.CreatedUserResponse
@@ -47,6 +48,7 @@ class UserImportService(
     private val crypto: CryptoService,
     private val audit: AuditService,
     private val clock: Clock,
+    private val props: AppProperties,
     txManager: PlatformTransactionManager,
 ) {
     private val tx = TransactionTemplate(txManager)
@@ -66,7 +68,8 @@ class UserImportService(
     }
 
     // Một dòng đã chuẩn hóa (email thường hóa + chỉ mục mù)
-    private class Row(val source: ImportStudentRow, val email: String?, val emailLookup: String?)
+    // `code` = mã sinh viên đã chuẩn hóa chữ hoa: kiểm trùng (với DB và trong tệp) và lưu đều theo mã này, không phân biệt hoa/thường
+    private class Row(val source: ImportStudentRow, val code: String, val email: String?, val emailLookup: String?)
 
     fun import(req: ImportUsersRequest): ImportUsersResponse {
         if (req.students.size > MAX_ROWS) {
@@ -89,7 +92,7 @@ class UserImportService(
 
         val rows = req.students.map { s ->
             val email = s.email?.trim()?.lowercase()?.ifBlank { null }
-            Row(s, email, email?.let(crypto::blindIndex))
+            Row(s, s.studentCode.trim().uppercase(), email, email?.let(crypto::blindIndex))
         }
         findConflicts(rows).takeIf { it.isNotEmpty() }?.let(::conflict)
 
@@ -124,7 +127,7 @@ class UserImportService(
         val saved = rows.mapIndexed { i, row ->
             val s = row.source
             users.save(
-                User(s.username, hashes[i], Role.STUDENT, s.fullName.trim(), s.studentCode).apply {
+                User(s.username, hashes[i], Role.STUDENT, s.fullName.trim(), row.code).apply {
                     email = row.email
                     emailLookup = row.emailLookup
                     phone = s.phone?.ifBlank { null }
@@ -135,20 +138,21 @@ class UserImportService(
                     className = s.className?.trim()?.ifBlank { null }
                     mustChangePassword = true
                     createdAt = now
+                    tempPasswordExpiresAt = now.plus(props.security.tempPasswordTtl)
                 }
             )
         }
         if (classId != null) members.saveAll(saved.map { ClassMember(classId, it.id!!) })
         // Chỉ ghi số lượng và lớp: không ghi tên, mã sinh viên hay mật khẩu
         audit.log(AuditAction.USERS_IMPORTED, "USER", null, mapOf("count" to saved.size, "classId" to classId))
-        return saved.mapIndexed { i, u -> CreatedUserResponse(UserResponse.from(u), passwords[i]) }
+        return saved.mapIndexed { i, u -> CreatedUserResponse(UserResponse.forAdmin(u), passwords[i]) }
     }
 
     // Trùng với DB hoặc với dòng ĐẦU TIÊN trong tệp có cùng giá trị (các lần xuất hiện sau bị đánh dấu). Khóa kết quả: `students[i].field`.
     private fun findConflicts(rows: List<Row>): Map<String, String> {
         val fields = linkedMapOf<String, String>()
         val dbUsernames = users.findUsernamesIn(rows.map { it.source.username }).toSet()
-        val dbCodes = users.findStudentCodesIn(rows.map { it.source.studentCode }).toSet()
+        val dbCodes = users.findStudentCodesIn(rows.map { it.code }).toSet()
         val lookups = rows.mapNotNull { it.emailLookup }
         val dbEmails = if (lookups.isEmpty()) emptySet() else users.findEmailLookupsIn(lookups).toSet()
         val seenUsernames = hashSetOf<String>()
@@ -157,8 +161,8 @@ class UserImportService(
         rows.forEachIndexed { i, row ->
             if (row.source.username in dbUsernames) fields["students[$i].username"] = "Tên đăng nhập đã tồn tại"
             else if (!seenUsernames.add(row.source.username)) fields["students[$i].username"] = "Tên đăng nhập bị trùng trong tệp"
-            if (row.source.studentCode in dbCodes) fields["students[$i].studentCode"] = "Mã sinh viên đã tồn tại"
-            else if (!seenCodes.add(row.source.studentCode)) fields["students[$i].studentCode"] = "Mã sinh viên bị trùng trong tệp"
+            if (row.code in dbCodes) fields["students[$i].studentCode"] = "Mã sinh viên đã tồn tại"
+            else if (!seenCodes.add(row.code)) fields["students[$i].studentCode"] = "Mã sinh viên bị trùng trong tệp"
             row.emailLookup?.let {
                 if (it in dbEmails) fields["students[$i].email"] = "Email đã được dùng cho tài khoản khác"
                 else if (!seenEmails.add(it)) fields["students[$i].email"] = "Email bị trùng trong tệp"

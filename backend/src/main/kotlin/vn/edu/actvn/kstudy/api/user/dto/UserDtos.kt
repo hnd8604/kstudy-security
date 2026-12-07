@@ -11,6 +11,7 @@ import vn.edu.actvn.kstudy.api.common.TextPatterns
 import vn.edu.actvn.kstudy.api.user.Gender
 import vn.edu.actvn.kstudy.api.user.Role
 import vn.edu.actvn.kstudy.api.user.User
+import java.time.Instant
 import java.time.LocalDate
 
 data class UserResponse(
@@ -32,8 +33,12 @@ data class UserResponse(
     val department: String? = null,
     val degree: String? = null,
     val subject: String? = null,
+    // Bước 16: hạn dùng của mật khẩu tạm. CHỈ có giá trị ở /api/admin/users* (forAdmin); /api/me và phản hồi đăng nhập luôn null (người dùng không cần, và tránh lộ lịch cấp mật khẩu)
+    val temporaryPasswordExpiresAt: Instant? = null,
 ) {
     companion object {
+        fun forAdmin(user: User) = from(user).copy(temporaryPasswordExpiresAt = user.tempPasswordExpiresAt)
+
         fun from(user: User) = UserResponse(
             id = user.id!!,
             username = user.username,

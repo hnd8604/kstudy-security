@@ -31,6 +31,7 @@ app:
     ai-per-minute: 100000
     ai-per-day: 100000
     import-per-minute: 100000
+    overview-per-minute: 100000
   limits:
     # Nhiều test cũ bắn 8-12 request song song từ cùng một IP (127.0.0.1): nới trần request đồng thời theo IP (mặc định thật là 8). Giá trị thật được test ở
     # ConcurrentRequestLimitTest (đặt lại 8 bằng @TestPropertySource).

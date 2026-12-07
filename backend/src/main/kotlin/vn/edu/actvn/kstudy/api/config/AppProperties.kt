@@ -51,7 +51,14 @@ data class AppProperties(
         val rejectCompromisedDevice: Boolean = true,
         // Tắt mặc định: sinh viên hay bật Developer Options để cắm máy tính, chặn cứng sẽ chặn nhầm nhiều người
         val rejectDeveloperOptions: Boolean = false,
-    )
+        // Bước 16: hạn dùng của mật khẩu tạm do server sinh (tạo tài khoản, đặt lại mật khẩu, import). Hết hạn: đăng nhập đúng mật khẩu vẫn bị 401 TEMP_PASSWORD_EXPIRED
+        val tempPasswordTtl: Duration = Duration.ofHours(72),
+    ) {
+        // Hạn <= 0 sẽ làm MỌI mật khẩu tạm hết hạn ngay lúc cấp: lỗi cấu hình, không khởi động
+        init {
+            require(!tempPasswordTtl.isZero && !tempPasswordTtl.isNegative) { "app.security.temp-password-ttl phải dương" }
+        }
+    }
 
     // Giới hạn tần suất (mỗi cửa sổ 1 phút). HAI tầng (U4, NAT Wi-Fi trường: nhiều sinh viên cùng một IP):
     //  - theo IP kết nối TCP (bộ lọc chạy TRƯỚC Spring Security nên chưa biết người dùng là ai): đăng nhập/đăng ký (`authPerMinute`) giữ chặt vì là endpoint chưa xác thực;
@@ -94,6 +101,8 @@ data class AppProperties(
         val aiPerMinute: Int = 10,
         val aiPerDay: Int = 100,
         val importPerMinute: Int = 3,
+        // Bước 16, THEO NGƯỜI DÙNG: GET /api/attendance/overview (mỗi lần trả cả phiên và bản ghi của tối đa 10-50 lớp nên tốn DB/CPU hơn endpoint thường)
+        val overviewPerMinute: Int = 30,
     )
 
     // Lưu file minh chứng đơn xin nghỉ. dir phải nằm NGOÀI webroot và chỉ tiến trình server được đọc/ghi.
