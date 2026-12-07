@@ -1,6 +1,7 @@
 package vn.edu.actvn.kstudy.data.remote
 
 import okhttp3.CertificatePinner
+import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -21,6 +22,9 @@ import javax.net.ssl.X509TrustManager
 //     Ghim khóa server + khóa CA làm pin dự phòng khi thay chứng chỉ server.
 // Thiếu CA hoặc thiếu pin thì KHÔNG tạo client (không bao giờ lặng lẽ quay về tin mọi chứng chỉ).
 object SecureHttp {
+
+    // Phải nhỏ hơn server.tomcat.keep-alive-timeout (10 s) trong backend/src/main/resources/application.yml
+    const val IDLE_CONNECTION_SECONDS = 8L
 
     fun build(caPem: ByteArray, baseUrl: String, pins: List<String>): OkHttpClient {
         ApiConfig.requireHttps(baseUrl)
@@ -46,6 +50,9 @@ object SecureHttp {
             .followSslRedirects(false)
             // Không tự gửi lại POST khi đứt kết nối (tránh gửi trùng điểm danh/đổi mật khẩu)
             .retryOnConnectionFailure(false)
+            // Server (Tomcat) đóng kết nối rảnh sau keep-alive-timeout 10 s; OkHttp mặc định giữ 5 phút và với GET không
+            // kiểm kỹ kết nối cũ, nên request đầu tiên sau lúc rảnh vấp kết nối đã chết. Bỏ kết nối rảnh sau 8 s (< 10 s).
+            .connectionPool(ConnectionPool(5, IDLE_CONNECTION_SECONDS, TimeUnit.SECONDS))
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(30, TimeUnit.SECONDS)

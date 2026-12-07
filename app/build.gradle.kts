@@ -21,6 +21,8 @@ val apiPins = kstudyProp("kstudy.apiPins", "")
 require(apiBaseUrl.startsWith("https://")) { "kstudy.apiBaseUrl phải bắt đầu bằng https:// (không dùng http)" }
 // Chuỗi đi vào mã Java sinh ra: chỉ cho ký tự an toàn
 require(Regex("^[A-Za-z0-9:/._\\-\\[\\]]+$").matches(apiBaseUrl)) { "kstudy.apiBaseUrl có ký tự không hợp lệ" }
+// Mọi endpoint nằm dưới /api/: thiếu thì app gọi nhầm đường dẫn và nhận 401 (trông như "phiên hết hạn")
+require(apiBaseUrl.trimEnd('/').endsWith("/api")) { "kstudy.apiBaseUrl phải kết thúc bằng /api/ (ví dụ https://10.0.2.2:8443/api/)" }
 require(Regex("^[A-Za-z0-9+/=,]*$").matches(apiPins.replace("sha256/", ""))) { "kstudy.apiPins sai định dạng" }
 
 // Chép chứng chỉ CA của server vào res/raw/kstudy_ca lúc build. Không có tệp thì sinh tệp rỗng:

@@ -236,7 +236,15 @@ class ApiClient(
         return try {
             http.newCall(request).execute()
         } catch (e: IOException) {
-            throw ApiError.fromIo(e)
+            // retryOnConnectionFailure tắt để không gửi trùng POST/PUT. GET không đổi dữ liệu nên được thử lại đúng một lần
+            // (vd kết nối keep-alive vừa bị server đóng). Lỗi TLS / sai pin và hết thời gian chờ thì không thử lại
+            // (thử lại khi timeout chỉ làm người dùng chờ gấp đôi).
+            if (method != "GET" || e is javax.net.ssl.SSLException || e is java.io.InterruptedIOException) throw ApiError.fromIo(e)
+            try {
+                http.newCall(request).execute()
+            } catch (again: IOException) {
+                throw ApiError.fromIo(again)
+            }
         }
     }
 

@@ -40,6 +40,52 @@ class ApiClientExtrasTest {
     }
 
     @Test
+    fun `GET gap ket noi bi dong thi thu lai dung mot lan`() = runBlocking {
+        login()
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        server.enqueue(json("""[{"id":1}]"""))
+        assertEquals("""[{"id":1}]""", client.get("classes"))
+        assertEquals(3, server.requestCount) // login + lần hỏng + lần thử lại
+    }
+
+    @Test
+    fun `POST gap ket noi bi dong thi KHONG tu gui lai`() = runBlocking {
+        login()
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        server.enqueue(json("{}"))
+        try {
+            client.post("sessions/1/close")
+            fail("phải báo lỗi mạng")
+        } catch (e: ApiError) {
+            assertEquals(ApiError.NETWORK, e.code)
+        }
+        assertEquals(2, server.requestCount) // login + đúng một lần POST, không gửi trùng
+    }
+
+    @Test
+    fun `GET het thoi gian cho thi KHONG thu lai`() = runBlocking {
+        val url = server.url("/api/").toString()
+        val http = SecureHttp.build(tls.caPem, url, listOf(CertificatePinner.pin(tls.serverCert.certificate)))
+            .newBuilder().readTimeout(300, java.util.concurrent.TimeUnit.MILLISECONDS).build()
+        client = ApiClient(http, url, store)
+        login()
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+        server.enqueue(json("[]"))
+        try {
+            client.get("classes")
+            fail("phải báo lỗi hết thời gian chờ")
+        } catch (e: ApiError) {
+            assertEquals(ApiError.NETWORK, e.code)
+        }
+        assertEquals(2, server.requestCount) // login + đúng một lần GET
+    }
+
+    @Test
+    fun `pool bo ket noi ranh truoc khi server cat keep-alive`() {
+        assertTrue(SecureHttp.IDLE_CONNECTION_SECONDS < 10)
+    }
+
+    @Test
     fun `delete gui DELETE kem Bearer va chap nhan 204 khong co than`() = runBlocking {
         login()
         server.enqueue(MockResponse().setResponseCode(204))

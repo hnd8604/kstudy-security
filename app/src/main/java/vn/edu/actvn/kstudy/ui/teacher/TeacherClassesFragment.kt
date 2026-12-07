@@ -1,5 +1,6 @@
 package vn.edu.actvn.kstudy.ui.teacher
 
+import android.widget.Toast
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -78,6 +79,17 @@ class TeacherClassesFragment : Fragment() {
             listState.show(classes.size, "Bạn chưa được phân công lớp học nào.")
         }
 
+        // Lỗi tải (mất mạng, phiên hết hạn...) phải hiện ra và kết thúc trạng thái đang tải, không quay vòng mãi
+        // LiveData giữ giá trị cũ: quay lại từ back stack thì bỏ qua lỗi của lần tải trước
+        val staleResult = viewModel.operationResult.value
+        viewModel.operationResult.observe(viewLifecycleOwner) { result ->
+            if (result === staleResult) return@observe
+            val (success, message) = result
+            if (!success) {
+                listState.show(0, message)
+                Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+            }
+        }
         viewModel.loadTeacher(teacherUserId)
 
         return view
