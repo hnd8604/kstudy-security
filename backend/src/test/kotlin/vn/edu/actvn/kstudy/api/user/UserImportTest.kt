@@ -29,7 +29,7 @@ class UserImportTest : IntegrationTest() {
         createUser("admin", Role.ADMIN)
         val gv = createUser("gv01", Role.TEACHER)
         createUser("sv00", Role.STUDENT, "AT000")
-        classId = classes.save(CourseClass("AT18A", "2026-2027", "301", gv.id!!, clock.instant())).id!!
+        classId = classes.save(CourseClass("AT18A", "2026-2027", "301", gv.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
         admin = login("admin"); student = login("sv00"); teacher = login("gv01")
     }
 
@@ -151,7 +151,7 @@ class UserImportTest : IntegrationTest() {
         createUser("gv02", Role.TEACHER)
         members.saveAll(listOf(ClassMember(classId, s1.id!!), ClassMember(classId, s2.id!!)))
         jdbc.update("UPDATE users SET enabled = FALSE WHERE id = ?", s2.id)
-        val archivedClass = classes.save(CourseClass("CU", "2025-2026", "1", users.findByUsername("gv01")!!.id!!, clock.instant())).id!!
+        val archivedClass = classes.save(CourseClass("CU", "2025-2026", "1", users.findByUsername("gv01")!!.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
         jdbc.update("UPDATE classes SET archived_at = now() WHERE id = ?", archivedClass)
         post("/api/classes/$classId/sessions", mapOf("durationMinutes" to 15, "requireLocation" to false), teacher).andExpect(status().isCreated)
 

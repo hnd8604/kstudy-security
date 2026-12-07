@@ -56,7 +56,7 @@ class SessionCloseRaceTest : IntegrationTest() {
         val teacher = createUser("gv01", Role.TEACHER)
         sv01 = createUser("sv01", Role.STUDENT, "RC1").id!!
         sv02 = createUser("sv02", Role.STUDENT, "RC2").id!!
-        classId = classes.save(CourseClass("RC18A", "2026-2027", "301", teacher.id!!, clock.instant())).id!!
+        classId = classes.save(CourseClass("RC18A", "2026-2027", "301", teacher.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
         members.saveAll(listOf(ClassMember(classId, sv01), ClassMember(classId, sv02)))
         teacherToken = login("gv01")
         studentToken = login("sv01")

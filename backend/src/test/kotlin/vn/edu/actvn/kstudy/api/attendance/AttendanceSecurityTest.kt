@@ -46,7 +46,7 @@ class AttendanceSecurityTest : IntegrationTest() {
         createUser("admin", Role.ADMIN)
         val student = createUser("sv01", Role.STUDENT, "AT1")
         val classmate = createUser("sv02", Role.STUDENT, "AT2")
-        classId = classes.save(CourseClass("AT18A", "2026-2027", "301", teacher.id!!, clock.instant())).id!!
+        classId = classes.save(CourseClass("AT18A", "2026-2027", "301", teacher.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
         members.saveAll(listOf(ClassMember(classId, student.id!!), ClassMember(classId, classmate.id!!)))
 
         teacherToken = login("gv01")

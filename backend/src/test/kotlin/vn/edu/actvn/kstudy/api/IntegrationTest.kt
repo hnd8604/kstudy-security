@@ -152,6 +152,10 @@ abstract class IntegrationTest {
 
     companion object {
         const val PASSWORD = "Matkhau123"
+
+        // Lịch học phủ mọi ngày, cả ngày: các test không xoay quanh giờ học mở phiên được ở bất kỳ thời điểm nào của đồng hồ test
+        // (backend kiểm giờ học khi mở phiên). Test về giờ học thì đặt lịch riêng (ScheduleEnforcementTest).
+        const val ALL_WEEK_SCHEDULE = "Thứ 2, Thứ 3, Thứ 4, Thứ 5, Thứ 6, Thứ 7, Chủ Nhật (00:00-23:59)"
         // Băm một lần cho mọi test, cost 4 (mức tối thiểu của bcrypt) cho nhanh
         val PASSWORD_HASH: String by lazy {
             org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4).encode(PASSWORD)!!

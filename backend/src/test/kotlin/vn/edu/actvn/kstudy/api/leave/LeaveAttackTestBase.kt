@@ -68,8 +68,8 @@ abstract class LeaveAttackTestBase : IntegrationTest() {
         val sv2 = createUser("sv02", Role.STUDENT, "AT2")
         createUser("sv03", Role.STUDENT, "AT3")
         val sv4 = createUser("sv04", Role.STUDENT, "BT4")
-        classId = classes.save(CourseClass("AT18A", "2026-2027", "301", gv1.id!!, clock.instant())).id!!
-        otherClassId = classes.save(CourseClass("AT18B", "2026-2027", "302", gv2.id!!, clock.instant())).id!!
+        classId = classes.save(CourseClass("AT18A", "2026-2027", "301", gv1.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
+        otherClassId = classes.save(CourseClass("AT18B", "2026-2027", "302", gv2.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
         members.saveAll(listOf(ClassMember(classId, sv1.id!!), ClassMember(classId, sv2.id!!), ClassMember(otherClassId, sv4.id!!)))
         teacherId = gv1.id!!; otherTeacherId = gv2.id!!
         studentId = sv1.id!!; classmateId = sv2.id!!; otherStudentId = sv4.id!!

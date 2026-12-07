@@ -290,3 +290,22 @@ Server xóa thông báo cũ hơn 90 ngày (job `@Scheduled` mỗi ngày). App h�
 
 - Trợ lý AI: `context` thay họ tên và mã sinh viên bằng bí danh (`SV01`, `SV02`, …) trước khi gửi; app thay bí danh trở lại trong câu trả lời hiển thị. Dữ liệu trong `context` không chứa họ tên/mã sinh viên. Câu hỏi người dùng tự gõ được thay ở mức cố gắng: app gán bí danh cho mọi sinh viên có trong dữ liệu, khớp cả họ tên đầy đủ, bản bỏ dấu, mã sinh viên và tên riêng khi tên đó chỉ thuộc một sinh viên; cách gõ khác (biệt danh, gõ sai) vẫn có thể lọt. Tên giảng viên và tên lớp vẫn nằm trong `context`.
 - Đơn nghỉ: chọn tối đa 3 tệp JPEG/PNG/PDF ≤ 5 MB bằng trình chọn tệp hệ thống (không xin quyền bộ nhớ); giảng viên xem minh chứng qua `GET /api/leave-requests/{id}/attachments/{attachmentId}`, tệp tải về để trong `cacheDir/attachments/` và bị xóa khi đóng màn xem / đăng xuất.
+
+## Mở phiên điểm danh: kiểm tra giờ học ở backend
+
+### `POST /api/classes/{classId}/sessions` (TEACHER của lớp, ADMIN)
+
+Body như cũ (`durationMinutes`, `lateAfterMinutes`, `requireLocation`, `latitude`, `longitude`, `radiusMeters`); thành công trả **201** `SessionResponse`. Từ nay backend **tự kiểm tra giờ học** của lớp trước khi tạo phiên (kiểm tra ở app chỉ để bật/tắt nút, không phải biện pháp bảo mật). Thứ tự kiểm: quyền/lớp (404) → giờ học (409 `OUTSIDE_SCHEDULE`) → phiên đang mở (409 `SESSION_ALREADY_OPEN`) → vị trí (400 `LOCATION_REQUIRED`).
+
+Quy tắc: chỉ mở được khi **cả ba** điều kiện đúng, tính theo giờ Việt Nam (`Asia/Ho_Chi_Minh`) và đồng hồ của máy chủ:
+1. Hôm nay là một trong các ngày của lịch (`schedule`).
+2. Giờ hiện tại (tính đến phút) nằm trong khung giờ `[bắt đầu, kết thúc]`, **gồm cả hai đầu** (như app: lịch `13:30-15:30` mở được từ 13:30 đến hết 15:30).
+3. Nếu lớp có `startDate`/`endDate` thì ngày hôm nay nằm trong `[startDate, endDate]` (gồm hai đầu); thiếu một đầu nghĩa là không giới hạn phía đó.
+
+Định dạng `schedule` do app tạo: `<ngày>[, <ngày>...] (<HH:mm>-<HH:mm>)`, ví dụ `Thứ 2, Thứ 5 (13:30-15:30)`. Tên ngày: `Thứ 2` … `Thứ 7`, `Chủ Nhật` (không phân biệt hoa/thường); khung giờ là bất kỳ `HH:mm-HH:mm` hợp lệ với bắt đầu < kết thúc (không giới hạn trong bốn khung cố định của app). `schedule` rỗng, quá 100 ký tự (bằng giới hạn của cột `schedule`), hoặc không phân tích được (tên ngày lạ, khung giờ sai/đảo ngược, thiếu ngoặc) thì **bị từ chối** như ngoài giờ (giống app: nút mở phiên bị tắt).
+
+| HTTP | `code` | Khi nào |
+|---|---|---|
+| 409 | `OUTSIDE_SCHEDULE` | "Chỉ được mở phiên điểm danh trong giờ học của lớp": ngoài ngày/giờ của lịch, ngoài `[startDate, endDate]`, hoặc lịch rỗng/không phân tích được |
+
+Thông báo lỗi không kèm lịch của lớp. Không có thuộc tính cấu hình để tắt kiểm tra này trong triển khai thật.

@@ -35,7 +35,7 @@ class SessionOpenRaceTest : IntegrationTest() {
         val students = (1..6).map { createUser("sv0$it", Role.STUDENT, "RC$it") }
 
         repeat(ROUNDS) { round ->
-            val classId = classes.save(CourseClass("RC18-$round", "2026-2027", "301", gv.id!!, clock.instant())).id!!
+            val classId = classes.save(CourseClass("RC18-$round", "2026-2027", "301", gv.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
             members.saveAll(students.map { ClassMember(classId, it.id!!) })
             val oldSession = json<Int>(post("/api/classes/$classId/sessions", body, login("gv01")).andExpect(status().isCreated), "$.id").toLong()
             clock.advance(Duration.ofMinutes(20)) // phiên cũ hết hạn nhưng chưa ai đóng

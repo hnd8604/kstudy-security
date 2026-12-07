@@ -37,8 +37,8 @@ class SessionAutoCloseTest : IntegrationTest() {
         val gv2 = createUser("gv02", Role.TEACHER)
         val sv1 = createUser("sv01", Role.STUDENT, "AT1")
         val sv2 = createUser("sv02", Role.STUDENT, "AT2")
-        val classA = classes.save(CourseClass("AT18A", "2026-2027", "301", gv1.id!!, clock.instant())).id!!
-        val classB = classes.save(CourseClass("AT18B", "2026-2027", "302", gv2.id!!, clock.instant())).id!!
+        val classA = classes.save(CourseClass("AT18A", "2026-2027", "301", gv1.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
+        val classB = classes.save(CourseClass("AT18B", "2026-2027", "302", gv2.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
         members.saveAll(listOf(ClassMember(classA, sv1.id!!), ClassMember(classB, sv2.id!!)))
         val sessionA = openSession(classA, login("gv01"))
         val sessionB = openSession(classB, login("gv02"))

@@ -101,7 +101,7 @@ class AttendanceOverviewTest : LeaveAttackTestBase() {
     private fun addClasses(n: Int) {
         val gv = users.findByUsername("gv01")!!.id!!
         repeat(n) { i ->
-            val c = classes.save(CourseClass("Lop %02d".format(i), "2026-2027", "1", gv, clock.instant()))
+            val c = classes.save(CourseClass("Lop %02d".format(i), "2026-2027", "1", gv, clock.instant(), schedule = ALL_WEEK_SCHEDULE))
             members.save(ClassMember(c.id!!, studentId))
         }
     }

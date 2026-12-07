@@ -25,6 +25,7 @@ import vn.edu.actvn.kstudy.api.security.AccessGuard
 import vn.edu.actvn.kstudy.api.security.AuthUser
 import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
 
 // Các thao tác của giảng viên trên phiên điểm danh. Mọi hàm nhận sessionId/classId từ client
 // đều đi qua AccessGuard: giảng viên chỉ thao tác được trên lớp mình dạy.
@@ -45,13 +46,22 @@ class SessionService(
     private val log = LoggerFactory.getLogger(javaClass)
     private val perSessionTx = TransactionTemplate(txManager)
 
+    companion object {
+        // Múi giờ của trường: cùng giá trị với NotificationService/LeaveRequestService (chưa có cấu hình múi giờ trong AppProperties)
+        private val SCHOOL_ZONE: ZoneId = ZoneId.of("Asia/Ho_Chi_Minh")
+    }
+
     @Transactional
     fun open(classId: Long, req: OpenSessionRequest, user: AuthUser): SessionResponse {
         guard.classForTeacher(classId, user)
         // Khóa CHIA SẺ dòng lớp tới hết transaction và kiểm lại lớp chưa bị xóa mềm: xóa mềm (FOR UPDATE ở ClassService.archive) chờ lượt mở phiên này xong rồi mới
         // kiểm "còn phiên mở không", nên không thể có lớp đã xóa mềm mà vẫn còn phiên mở. Lớp vừa bị xóa mềm trong lúc chờ: 404.
-        classes.findActiveForShare(classId) ?: throw ApiException.notFound("Không tìm thấy lớp học")
+        val course = classes.findActiveForShare(classId) ?: throw ApiException.notFound("Không tìm thấy lớp học")
         val now = clock.instant()
+        // Giờ học do BACKEND kiểm (kiểm ở app chỉ để bật/tắt nút, client có thể bị qua mặt). Lịch rỗng/không phân tích được cũng bị từ chối.
+        if (!ClassSchedule.isOpenAllowed(course.schedule, course.startDate, course.endDate, now.atZone(SCHOOL_ZONE).toLocalDateTime())) {
+            throw ApiException.conflict("OUTSIDE_SCHEDULE", "Chỉ được mở phiên điểm danh trong giờ học của lớp")
+        }
 
         sessions.findFirstByClassIdAndClosedAtIsNull(classId)?.let { existing ->
             if (existing.isActive(now)) throw ApiException.conflict("SESSION_ALREADY_OPEN", "Lớp đang có phiên điểm danh mở")

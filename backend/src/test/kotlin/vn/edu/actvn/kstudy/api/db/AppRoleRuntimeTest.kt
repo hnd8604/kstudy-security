@@ -95,7 +95,7 @@ class AppRoleRuntimeTest {
 
         val teacher = user("gv01", Role.TEACHER)
         val student = user("sv01", Role.STUDENT, "AT1")
-        val classId = classes.save(CourseClass("AT18A", "2026-2027", "301", teacher.id!!, clock.instant())).id!!
+        val classId = classes.save(CourseClass("AT18A", "2026-2027", "301", teacher.id!!, clock.instant(), schedule = vn.edu.actvn.kstudy.api.IntegrationTest.ALL_WEEK_SCHEDULE)).id!!
         members.save(ClassMember(classId, student.id!!))
         val studentToken = login("sv01")
         val teacherToken = login("gv01")

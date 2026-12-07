@@ -39,7 +39,7 @@ class DeveloperOptionsPolicyTest : IntegrationTest() {
     fun setUp() {
         val teacher = createUser("gv01", Role.TEACHER)
         val student = createUser("sv01", Role.STUDENT, "AT1")
-        classId = classes.save(CourseClass("AT18A", "2026-2027", "301", teacher.id!!, clock.instant())).id!!
+        classId = classes.save(CourseClass("AT18A", "2026-2027", "301", teacher.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
         members.save(ClassMember(classId, student.id!!))
         teacherToken = login("gv01")
         studentToken = login("sv01")

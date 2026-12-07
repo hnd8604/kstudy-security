@@ -52,8 +52,8 @@ class LeaveRequestTest : IntegrationTest() {
         val sv1 = createUser("sv01", Role.STUDENT, "AT1")
         val sv2 = createUser("sv02", Role.STUDENT, "AT2")
         createUser("sv03", Role.STUDENT, "AT3")
-        classId = classes.save(CourseClass("AT18A", "2026-2027", "301", gv1.id!!, clock.instant())).id!!
-        otherClassId = classes.save(CourseClass("AT18B", "2026-2027", "302", gv2.id!!, clock.instant())).id!!
+        classId = classes.save(CourseClass("AT18A", "2026-2027", "301", gv1.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
+        otherClassId = classes.save(CourseClass("AT18B", "2026-2027", "302", gv2.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
         members.saveAll(listOf(ClassMember(classId, sv1.id!!), ClassMember(classId, sv2.id!!)))
         teacher = login("gv01"); otherTeacher = login("gv02"); admin = login("admin")
         student = login("sv01"); classmate = login("sv02"); outsider = login("sv03")

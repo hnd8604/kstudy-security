@@ -47,7 +47,7 @@ class CheckInPoolTest : IntegrationTest() {
     fun setUp() {
         val teacher = createUser("gv01", Role.TEACHER)
         val student = createUser("sv01", Role.STUDENT, "PL1")
-        classId = classes.save(CourseClass("PL18A", "2026-2027", "301", teacher.id!!, clock.instant())).id!!
+        classId = classes.save(CourseClass("PL18A", "2026-2027", "301", teacher.id!!, clock.instant(), schedule = ALL_WEEK_SCHEDULE)).id!!
         members.saveAll(listOf(ClassMember(classId, student.id!!)))
 
         teacherToken = login("gv01")
