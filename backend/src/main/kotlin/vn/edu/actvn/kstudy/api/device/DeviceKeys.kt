@@ -20,6 +20,9 @@ object DeviceKeys {
         null
     }
 
+    // Dạng chuẩn để lưu và so sánh: base64 chuẩn (có đệm) của SubjectPublicKeyInfo đã giải mã lại; null nếu không phải EC P-256
+    fun canonical(base64: String): String? = parsePublicKey(base64)?.let { Base64.getEncoder().encodeToString(it.encoded) }
+
     fun verify(publicKeyBase64: String, message: String, signatureBase64: String): Boolean = try {
         val key = parsePublicKey(publicKeyBase64) ?: return false
         Signature.getInstance("SHA256withECDSA").run {

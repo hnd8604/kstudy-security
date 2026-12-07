@@ -46,6 +46,7 @@ services:
       APP_HMAC_KEY: ${APP_HMAC_KEY:?Chưa có APP_HMAC_KEY, hãy chạy ./scripts/gen-secrets.sh}
       APP_QR_SECRET: ${APP_QR_SECRET:?Chưa có APP_QR_SECRET, hãy chạy ./scripts/gen-secrets.sh}
       APP_ALLOW_SELF_REGISTER: ${APP_ALLOW_SELF_REGISTER:-false}
+      APP_REJECT_DEVELOPER_OPTIONS: ${APP_REJECT_DEVELOPER_OPTIONS:-false}
       APP_SEED_ENABLED: ${APP_SEED_ENABLED:-false}
       # Rỗng khi tắt seed là được; bật seed mà mật khẩu yếu/rỗng thì DataSeeder từ chối khởi động
       APP_SEED_PASSWORD: ${APP_SEED_PASSWORD:-}

@@ -1,7 +1,12 @@
 package vn.edu.actvn.kstudy.api.device
 
+import org.hibernate.exception.ConstraintViolationException
+import org.slf4j.LoggerFactory
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import vn.edu.actvn.kstudy.api.audit.AuditAction
 import vn.edu.actvn.kstudy.api.audit.AuditService
 import vn.edu.actvn.kstudy.api.common.ApiException
@@ -18,14 +23,59 @@ class DeviceService(
     private val devices: DeviceRepository,
     private val audit: AuditService,
     private val clock: Clock,
+    txManager: PlatformTransactionManager,
 ) {
-    @Transactional
+    private val log = LoggerFactory.getLogger(javaClass)
+    private val registerTx = TransactionTemplate(txManager)
+
+    // Khóa đang thuộc tài khoản khác (holderDeviceId = thiết bị đang giữ khóa, null khi chỉ biết qua chỉ mục duy nhất)
+    private class KeyInUse(val holderDeviceId: Long?) : RuntimeException()
+
+    // KHÔNG @Transactional: khóa bị từ chối vì thuộc tài khoản khác thì ghi audit SAU khi transaction đăng ký đã rollback
+    // (như CheckInService: không lồng transaction, không giữ hai connection).
     fun register(user: AuthUser, req: RegisterDeviceRequest): DeviceResponse {
-        if (DeviceKeys.parsePublicKey(req.publicKey) == null) {
-            throw ApiException.badRequest("INVALID_PUBLIC_KEY", "Khóa công khai phải là EC P-256, định dạng X.509 base64")
+        val rejected = try {
+            return registerTx.execute { registerInTx(user, req) }!!
+        } catch (e: KeyInUse) {
+            e.holderDeviceId
+        } catch (e: DataIntegrityViolationException) {
+            // Hai lượt đăng ký cùng khóa đồng thời: cả hai qua bước kiểm, lượt sau vấp chỉ mục uq_devices_key_in_use (V7).
+            if (constraintName(e) != KEY_IN_USE_CONSTRAINT) throw e
+            // Đọc lại (transaction mới, lượt kia đã commit) ai đang giữ khóa: chính người này (app gửi đăng ký hai lần,
+            // vd. lúc đăng nhập và lúc điểm danh) thì trả thiết bị đó, không báo nhầm "của tài khoản khác".
+            val holder = registerTx.execute {
+                DeviceKeys.canonical(req.publicKey)?.let { key -> devices.findFirstByPublicKeyAndStatusNot(key, DeviceStatus.REVOKED) }
+                    ?.let { it.id!! to it.userId }
+            }
+            if (holder != null && holder.second == user.id) {
+                return registerTx.execute { DeviceResponse.from(devices.findById(holder.first).orElseThrow()) }!!
+            }
+            holder?.first
         }
+        try {
+            audit.log(AuditAction.DEVICE_KEY_REJECTED, "USER", user.id, mapOf("holderDeviceId" to rejected))
+        } catch (auditError: Exception) {
+            log.error("Không ghi được audit DEVICE_KEY_REJECTED cho người dùng {}", user.id, auditError)
+        }
+        throw ApiException.conflict("DEVICE_KEY_IN_USE", "Thiết bị này đã gắn với tài khoản khác. Liên hệ quản trị viên nếu cần đổi.")
+    }
+
+    private fun constraintName(e: DataIntegrityViolationException): String? =
+        generateSequence<Throwable>(e) { it.cause }.filterIsInstance<ConstraintViolationException>().firstOrNull()?.constraintName
+
+    private fun registerInTx(user: AuthUser, req: RegisterDeviceRequest): DeviceResponse {
+        // Dạng chuẩn của khóa (base64 có đệm của SubjectPublicKeyInfo): cùng một khóa gửi dưới nhiều chuỗi (thiếu "=") vẫn chỉ là một
+        val publicKey = DeviceKeys.canonical(req.publicKey)
+            ?: throw ApiException.badRequest("INVALID_PUBLIC_KEY", "Khóa công khai phải là EC P-256, định dạng X.509 base64")
         val active = devices.findByUserIdAndStatus(user.id, DeviceStatus.ACTIVE)
-        if (active?.publicKey == req.publicKey) return DeviceResponse.from(active) // đăng ký lại cùng khóa
+        if (active?.publicKey == publicKey) return DeviceResponse.from(active) // đăng ký lại cùng khóa
+
+        // Một khóa (một máy) chỉ gắn với một tài khoản: chặn đăng nhập tài khoản bạn trên máy mình để điểm danh hộ
+        devices.findFirstByPublicKeyAndStatusNotAndUserIdNot(publicKey, DeviceStatus.REVOKED, user.id)?.let { throw KeyInUse(it.id) }
+
+        // Gửi lại đúng khóa đang chờ duyệt: trả lại yêu cầu cũ, không tạo yêu cầu mới (và không vấp chỉ mục duy nhất)
+        devices.findAllByUserIdAndStatus(user.id, DeviceStatus.PENDING).firstOrNull { it.publicKey == publicKey }
+            ?.let { return DeviceResponse.from(it) }
 
         // Tính TRƯỚC khi xóa/lưu bất cứ gì: "chưa từng có thiết bị nào" (kể cả REVOKED) mới được tự ACTIVE
         val firstDevice = active == null && !devices.existsByUserId(user.id)
@@ -34,7 +84,7 @@ class DeviceService(
         devices.deleteAll(devices.findAllByUserIdAndStatus(user.id, DeviceStatus.PENDING))
 
         val now = clock.instant()
-        val device = Device(user.id, req.publicKey, req.name.trim(), if (firstDevice) DeviceStatus.ACTIVE else DeviceStatus.PENDING, now)
+        val device = Device(user.id, publicKey, req.name.trim(), if (firstDevice) DeviceStatus.ACTIVE else DeviceStatus.PENDING, now)
         if (firstDevice) device.approvedAt = now
         devices.save(device)
         audit.log(AuditAction.DEVICE_REGISTERED, "DEVICE", device.id, mapOf("status" to device.status.name))
@@ -83,5 +133,9 @@ class DeviceService(
         device.status = DeviceStatus.REVOKED
         audit.log(AuditAction.DEVICE_REVOKED, "DEVICE", device.id, mapOf("userId" to device.userId))
         return DeviceResponse.from(device)
+    }
+
+    companion object {
+        private const val KEY_IN_USE_CONSTRAINT = "uq_devices_key_in_use"
     }
 }

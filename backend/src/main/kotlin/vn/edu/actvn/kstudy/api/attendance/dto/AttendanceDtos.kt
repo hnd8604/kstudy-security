@@ -97,6 +97,8 @@ data class CheckInRequest(
     val mockLocation: Boolean = false,
     val rooted: Boolean = false,
     val emulator: Boolean = false,
+    // Máy bật Tùy chọn nhà phát triển / gỡ lỗi USB. Chỉ chặn khi bật app.security.reject-developer-options
+    val developerOptions: Boolean = false,
     @field:Size(max = 10_000)
     @field:Pattern(regexp = TextPatterns.SINGLE_LINE, message = TextPatterns.SINGLE_LINE_MESSAGE)
     val integrityToken: String? = null,

@@ -48,6 +48,8 @@ data class AppProperties(
         val maxLocationAccuracyMeters: Double = 150.0,
         val rejectMockLocation: Boolean = true,
         val rejectCompromisedDevice: Boolean = true,
+        // Tắt mặc định: sinh viên hay bật Developer Options để cắm máy tính, chặn cứng sẽ chặn nhầm nhiều người
+        val rejectDeveloperOptions: Boolean = false,
     )
 
     // Giới hạn tần suất (mỗi cửa sổ 1 phút). HAI tầng (U4, NAT Wi-Fi trường: nhiều sinh viên cùng một IP):

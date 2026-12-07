@@ -21,6 +21,10 @@ import java.security.spec.ECGenParameterSpec
 import java.time.Duration
 import java.util.Base64
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class AttendanceSecurityTest : IntegrationTest() {
     @Autowired lateinit var classes: CourseClassRepository
@@ -156,6 +160,12 @@ class AttendanceSecurityTest : IntegrationTest() {
     }
 
     @Test
+    fun `may bat Developer Options van diem danh duoc khi chua bat chan (mac dinh)`() {
+        val sessionId = openSession()
+        checkIn(qr = currentQr(sessionId), developerOptions = true).andExpect(status().isOk)
+    }
+
+    @Test
     fun `thiet bi root bi tu choi`() {
         val sessionId = openSession()
         checkIn(qr = currentQr(sessionId), rooted = true)
@@ -189,6 +199,74 @@ class AttendanceSecurityTest : IntegrationTest() {
         checkIn(qr = currentQr(sessionId), key = newPhone).andExpect(status().isOk)
         // Máy cũ đã bị thu hồi
         assertThat(jdbc.queryForObject("SELECT count(*) FROM devices WHERE status = 'REVOKED'", Long::class.java)).isEqualTo(1)
+    }
+
+    @Test
+    fun `khoa thiet bi cua sv01 khong gan duoc cho sv02 (diem danh ho bang may minh)`() {
+        val sessionId = openSession()
+        val sv02Token = login("sv02")
+        // sv02 chưa từng có thiết bị: trước bước 14 máy của sv01 sẽ tự ACTIVE cho sv02
+        post("/api/devices", mapOf("publicKey" to publicKeyOf(studentKey), "name" to "Pixel 8"), sv02Token)
+            .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("DEVICE_KEY_IN_USE"))
+        checkIn(qr = currentQr(sessionId), token = sv02Token).andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("DEVICE_NOT_REGISTERED"))
+
+        val sv02 = users.findByUsername("sv02")!!.id
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM devices WHERE user_id = ?", Long::class.java, sv02)).isZero()
+        assertThat(jdbc.queryForList("SELECT actor_id FROM audit_logs WHERE action = 'DEVICE_KEY_REJECTED'", Long::class.java))
+            .describedAs("lần từ chối phải có audit, ghi sau khi transaction đăng ký đã rollback").containsExactly(sv02)
+        assertThat(jdbc.queryForObject("SELECT details FROM audit_logs WHERE action = 'DEVICE_KEY_REJECTED'", String::class.java))
+            .describedAs("không ghi khóa công khai vào audit").doesNotContain(publicKeyOf(studentKey).take(40))
+    }
+
+    @Test
+    fun `cung khoa viet khac di (bo dau =) van bi coi la khoa cua tai khoan khac`() {
+        val unpadded = publicKeyOf(studentKey).trimEnd('=')
+        assertThat(unpadded).isNotEqualTo(publicKeyOf(studentKey))
+        post("/api/devices", mapOf("publicKey" to unpadded, "name" to "Pixel 8"), login("sv02"))
+            .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("DEVICE_KEY_IN_USE"))
+    }
+
+    @Test
+    fun `khoa cua thiet bi da thu hoi thi tai khoan khac dung lai duoc (doi chu may)`() {
+        val deviceId = jdbc.queryForObject("SELECT id FROM devices WHERE status = 'ACTIVE'", Long::class.java)
+        post("/api/admin/devices/$deviceId/revoke", token = login("admin")).andExpect(status().isOk)
+        post("/api/devices", mapOf("publicKey" to publicKeyOf(studentKey), "name" to "Pixel 8"), login("sv02"))
+            .andExpect(status().isOk).andExpect(jsonPath("$.status").value("ACTIVE"))
+    }
+
+    @Test
+    fun `gui lai khoa dang cho duyet khong tao yeu cau moi`() {
+        val newPhone = newKeyPair()
+        val body = mapOf("publicKey" to publicKeyOf(newPhone), "name" to "Máy mới")
+        val first: Int = json(post("/api/devices", body, studentToken).andExpect(status().isOk), "$.id")
+        val second: Int = json(post("/api/devices", body, studentToken).andExpect(status().isOk), "$.id")
+        assertThat(second).isEqualTo(first)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM devices WHERE status = 'PENDING'", Long::class.java)).isEqualTo(1)
+    }
+
+    @Test
+    fun `cung tai khoan gui dang ky cung mot khoa dong thoi khong bi bao nham la cua tai khoan khac`() {
+        val newPhone = newKeyPair()
+        val body = mapOf("publicKey" to publicKeyOf(newPhone), "name" to "Máy mới")
+        val threads = 6
+        val pool = Executors.newFixedThreadPool(threads)
+        val results = try {
+            val start = CountDownLatch(1)
+            val futures = List(threads) {
+                pool.submit(Callable {
+                    start.await()
+                    post("/api/devices", body, studentToken).andReturn().response.let { it.status to it.contentAsString }
+                })
+            }
+            start.countDown()
+            futures.map { it.get(60, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+        assertThat(results.map { it.first }).describedAs(results.toString()).containsOnly(200)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM devices WHERE status = 'PENDING'", Long::class.java)).isEqualTo(1)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE action = 'DEVICE_KEY_REJECTED'", Long::class.java)).isZero()
     }
 
     @Test
@@ -399,6 +477,7 @@ class AttendanceSecurityTest : IntegrationTest() {
         lng: Double = classLng,
         mockLocation: Boolean = false,
         rooted: Boolean = false,
+        developerOptions: Boolean? = null,
         timestamp: Long = clock.millis(),
         key: KeyPair = studentKey,
         remoteAddr: String? = null,
@@ -415,6 +494,7 @@ class AttendanceSecurityTest : IntegrationTest() {
             "mockLocation" to mockLocation, "rooted" to rooted, "emulator" to false,
             "timestamp" to timestamp, "signature" to sign(key, message),
         )
+        developerOptions?.let { body["developerOptions"] = it }
         qr?.let { body["qrToken"] = it }
         pin?.let { body["pin"] = it }
         return if (remoteAddr == null) post("/api/attendance/check-in", body, token)

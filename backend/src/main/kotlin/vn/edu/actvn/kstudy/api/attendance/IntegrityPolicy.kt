@@ -5,7 +5,7 @@ import vn.edu.actvn.kstudy.api.attendance.dto.CheckInRequest
 import vn.edu.actvn.kstudy.api.common.ApiException
 import vn.edu.actvn.kstudy.api.config.AppProperties
 
-// Chính sách với thiết bị đáng ngờ (root, emulator).
+// Chính sách với thiết bị đáng ngờ (root, emulator, Developer Options).
 //
 // Lưu ý khi viết báo cáo: các cờ rooted/emulator do APP tự báo. Người dùng có Frida/Magisk có thể sửa app
 // để luôn báo "false", nên đây chỉ là lớp phòng thủ phụ, chặn được người dùng phổ thông.
@@ -18,6 +18,9 @@ import vn.edu.actvn.kstudy.api.config.AppProperties
 class IntegrityPolicy(private val props: AppProperties) {
 
     fun check(req: CheckInRequest) {
+        if (props.security.rejectDeveloperOptions && req.developerOptions) {
+            throw ApiException.forbidden("DEVELOPER_OPTIONS", "Hãy tắt Tùy chọn nhà phát triển và gỡ lỗi USB rồi điểm danh lại")
+        }
         if (!props.security.rejectCompromisedDevice) return
         if (req.rooted || req.emulator) {
             throw ApiException.forbidden("COMPROMISED_DEVICE", "Không thể điểm danh trên thiết bị đã root hoặc máy ảo")

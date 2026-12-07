@@ -103,6 +103,7 @@ app:
     max-location-accuracy-meters: 150
     reject-mock-location: true
     reject-compromised-device: true
+    reject-developer-options: ${APP_REJECT_DEVELOPER_OPTIONS:false}
   limits:
     # Thân request KHÔNG phải multipart tối đa chừng này byte (413 BODY_TOO_LARGE theo Content-Length, hoặc khi đếm nếu chunked). Cũng là trần tài liệu JSON của Jackson.
     max-body-bytes: 65536
