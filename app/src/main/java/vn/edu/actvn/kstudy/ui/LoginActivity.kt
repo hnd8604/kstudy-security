@@ -95,13 +95,18 @@ class LoginActivity : AppCompatActivity() {
             if (result == PasswordChange.CHANGED) {
                 passwordDialog?.dismiss()
                 passwordDialog = null
-                Toast.makeText(this, "Đã lưu mật khẩu mới!", Toast.LENGTH_SHORT).show()
+                val notice = viewModel.deviceNotice
+                Toast.makeText(
+                    this,
+                    listOfNotNull("Đã lưu mật khẩu mới!", notice).joinToString(" "),
+                    if (notice != null) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                ).show()
                 viewModel.currentUser.value?.let { openMain(it) }
             } else {
                 passwordDialog?.setBusy(false)
                 Toast.makeText(
                     this,
-                    "Không lưu được mật khẩu. Vui lòng kiểm tra mạng và thử lại!",
+                    viewModel.passwordErrorMessage ?: "Không lưu được mật khẩu. Vui lòng kiểm tra mạng và thử lại!",
                     Toast.LENGTH_LONG
                 ).show()
             }

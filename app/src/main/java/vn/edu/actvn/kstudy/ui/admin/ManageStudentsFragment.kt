@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import vn.edu.actvn.kstudy.R
+import vn.edu.actvn.kstudy.security.SecureScreen
 import vn.edu.actvn.kstudy.data.model.Student
 import vn.edu.actvn.kstudy.ui.adapter.StudentAdapter
 import vn.edu.actvn.kstudy.ui.common.FormFields
@@ -35,6 +36,12 @@ class ManageStudentsFragment : Fragment() {
     private var allStudents = listOf<Student>()
     private lateinit var listState: ListState
     private var loaded = false
+
+    override fun onCreate(saved: Bundle?) {
+        super.onCreate(saved)
+        // Danh sách và hộp thoại sửa có số điện thoại, email của người khác: chặn chụp màn hình
+        SecureScreen.protect(this)
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,

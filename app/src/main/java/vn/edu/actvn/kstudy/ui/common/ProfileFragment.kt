@@ -16,6 +16,7 @@ import vn.edu.actvn.kstudy.data.model.Role
 import vn.edu.actvn.kstudy.data.model.User
 import vn.edu.actvn.kstudy.data.notification.NotificationCenter
 import vn.edu.actvn.kstudy.data.repository.PasswordChange
+import vn.edu.actvn.kstudy.security.SecureScreen
 import vn.edu.actvn.kstudy.ui.LoginActivity
 import vn.edu.actvn.kstudy.viewmodel.AuthViewModel
 
@@ -25,6 +26,12 @@ class ProfileFragment : Fragment() {
 
     // The open "change password" dialog, kept to show it the answer of the server
     private var passwordDialog: ChangePasswordDialog? = null
+
+    override fun onCreate(saved: Bundle?) {
+        super.onCreate(saved)
+        // Hồ sơ có email, số điện thoại: chặn chụp màn hình và che trong màn hình đa nhiệm
+        SecureScreen.protect(this)
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -116,7 +123,7 @@ class ProfileFragment : Fragment() {
                     passwordDialog?.setBusy(false)
                     Toast.makeText(
                         requireContext(),
-                        "Không đổi được mật khẩu. Vui lòng kiểm tra mạng và thử lại!",
+                        authViewModel.passwordErrorMessage ?: "Không đổi được mật khẩu. Vui lòng kiểm tra mạng và thử lại!",
                         Toast.LENGTH_LONG
                     ).show()
                 }

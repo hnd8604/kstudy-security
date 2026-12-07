@@ -9,19 +9,14 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import vn.edu.actvn.kstudy.R
-import vn.edu.actvn.kstudy.data.location.DeviceLocation
-import vn.edu.actvn.kstudy.data.model.AttendanceSession
 import vn.edu.actvn.kstudy.data.model.LeaveStatus
 import vn.edu.actvn.kstudy.ui.adapter.StudentAdapter
 import vn.edu.actvn.kstudy.ui.common.AttendanceViews
-import vn.edu.actvn.kstudy.util.CheckInRules
 import vn.edu.actvn.kstudy.util.ScheduleUtils
 import vn.edu.actvn.kstudy.viewmodel.TeacherViewModel
 
@@ -35,16 +30,6 @@ class TeacherClassDetailFragment : Fragment() {
     private lateinit var viewModel: TeacherViewModel
     private lateinit var studentAdapter: StudentAdapter
 
-    // Late threshold chosen in the dialog, kept while the location permission is being asked
-    private var pendingLateAfterMinutes: Int? = null
-
-    private val locationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        // Whatever the answer the session is opened; without the permission it has no location check
-        pendingLateAfterMinutes?.let { viewModel.createSession(classId, it) }
-        pendingLateAfterMinutes = null
-    }
 
     companion object {
         fun newInstance(
@@ -120,16 +105,9 @@ class TeacherClassDetailFragment : Fragment() {
             "Lịch học: $schedule • Chỉ có thể mở điểm danh trong khung giờ học."
         }
 
-        btnCreate.setOnClickListener {
-            showOpenSessionDialog()
-        }
-
-        btnOpenActive.setOnClickListener {
-            val sess = viewModel.activeSession.value
-            if (sess != null) {
-                navigateToQrCodeScreen(sess)
-            }
-        }
+        // Phiên điểm danh mở trên backend (mã QR/PIN do server ký), không còn tạo phiên trên Firestore
+        btnCreate.setOnClickListener { openSecureSession(allowOpen = canOpenNow) }
+        btnOpenActive.setOnClickListener { openSecureSession(allowOpen = canOpenNow) }
 
         viewModel.openingSession.observe(viewLifecycleOwner) { opening ->
             btnCreate.isEnabled = canOpenNow && !opening
@@ -146,7 +124,7 @@ class TeacherClassDetailFragment : Fragment() {
                         Toast.LENGTH_LONG
                     ).show()
                 }
-                navigateToQrCodeScreen(sess)
+                openSecureSession(allowOpen = canOpenNow)
             }
         }
 
@@ -226,36 +204,10 @@ class TeacherClassDetailFragment : Fragment() {
         return view
     }
 
-    // The teacher picks how long students have before a scan counts as late, then the session
-    // is opened at the teacher's current position.
-    private fun showOpenSessionDialog() {
-        val options = CheckInRules.LATE_OPTIONS_MINUTES
-        var selected = options.indexOf(CheckInRules.DEFAULT_LATE_AFTER_MINUTES).coerceAtLeast(0)
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Tính đi muộn nếu quét sau")
-            .setSingleChoiceItems(
-                options.map { "$it phút kể từ khi mở phiên" }.toTypedArray(), selected
-            ) { _, which -> selected = which }
-            .setNegativeButton("Hủy", null)
-            .setPositiveButton("Mở phiên") { _, _ ->
-                val lateAfterMinutes = options[selected]
-                if (DeviceLocation.hasPermission(requireContext())) {
-                    viewModel.createSession(classId, lateAfterMinutes)
-                } else {
-                    pendingLateAfterMinutes = lateAfterMinutes
-                    locationPermissionLauncher.launch(DeviceLocation.PERMISSIONS)
-                }
-            }
-            .show()
-    }
-
-    private fun navigateToQrCodeScreen(session: AttendanceSession) {
-        val fragment = TeacherQrCodeFragment.newInstance(
-            session.id, classId, className, academicYear,
-            session.secret, session.location != null, session.lateAfterMinutes
-        )
+    // Khung giờ học vẫn do lịch của lớp quyết định: ngoài giờ chỉ xem lại được phiên đang mở trên máy chủ
+    private fun openSecureSession(allowOpen: Boolean) {
         parentFragmentManager.beginTransaction()
-            .replace(R.id.teacherFragmentContainer, fragment)
+            .replace(R.id.teacherFragmentContainer, TeacherSessionStartFragment.newInstance(className, allowOpen))
             .addToBackStack(null)
             .commit()
     }
