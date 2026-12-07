@@ -149,7 +149,7 @@ class ManageClassesFragment : Fragment() {
         val btnSave = dialogView.findViewById<Button>(R.id.btnSaveClass)
 
         // Time slot dropdown setup
-        val slots = arrayOf("07:30-09:00", "09:30-11:00", "13:30-15:30", "15:30-17:00", "04:00-05:30") // TEMP TEST SLOT - remove before submission
+        val slots = arrayOf("07:30-09:00", "09:30-11:00", "13:30-15:30", "15:30-17:00")
         val adapterTime = ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, slots)
         actvTimeSlot.setAdapter(adapterTime)
         actvTimeSlot.setOnClickListener {
@@ -268,7 +268,7 @@ class ManageClassesFragment : Fragment() {
         etRoom.setText(courseClass.room)
 
         // Time slot dropdown setup
-        val slots = arrayOf("07:30-09:00", "09:30-11:00", "13:30-15:30", "15:30-17:00", "04:00-05:30") // TEMP TEST SLOT - remove before submission
+        val slots = arrayOf("07:30-09:00", "09:30-11:00", "13:30-15:30", "15:30-17:00")
         val adapterTime = ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, slots)
         actvTimeSlot.setAdapter(adapterTime)
         actvTimeSlot.setOnClickListener {
