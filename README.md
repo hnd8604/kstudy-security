@@ -332,3 +332,4 @@ Cả hai loại test đều dùng dữ liệu mẫu và AI giả (`app/src/share
 - Theo dõi điểm danh thời gian thực hiện dùng polling (`Handler.postDelayed` mỗi 2 giây) — có thể nâng cấp thành `addSnapshotListener` của Firestore để tối ưu hơn.
 - Chưa hỗ trợ đổi ảnh đại diện (chụp ảnh/chọn thư viện).
 - Có thể cân nhắc chuyển sang Firebase Authentication nếu muốn chuẩn hóa bảo mật xác thực.
+
