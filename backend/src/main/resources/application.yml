@@ -1,0 +1,164 @@
+spring:
+  application:
+    name: kstudy-api
+  # Khi chạy ./gradlew bootRun, đọc bí mật từ file .env (không commit file này)
+  config:
+    import: optional:file:.env[.properties]
+  # Hai role Postgres (xem V3__app_role_grants.sql):
+  #  - ứng dụng chạy bằng role KHÔNG phải superuser (DB_APP_USER): không sửa/xóa được audit_logs, không tắt được trigger;
+  #  - Flyway chạy migration bằng role chủ sở hữu (DB_USER).
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/kstudy}
+    username: ${DB_APP_USER:kstudy_app}
+    password: ${DB_APP_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Schema do Flyway quản lý; Hibernate chỉ kiểm tra entity khớp với bảng
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    user: ${DB_USER:kstudy}
+    password: ${DB_PASSWORD}
+    # Tên role ứng dụng, V3 cấp quyền cho role này
+    placeholders:
+      app_role: ${DB_APP_USER:kstudy_app}
+  servlet:
+    multipart:
+      # Trần cứng do Tomcat áp dụng, trước khi code của ta chạy. Cùng một giá trị với app.storage.max-file-bytes.
+      max-file-size: ${APP_UPLOAD_MAX_FILE_BYTES:5242880}B
+      max-request-size: 17MB
+      # Chỉ coi multipart/form-data là multipart (mặc định false: mọi multipart/*, kể cả multipart/mixed). RequestBodyGuardFilter đã 415 mọi loại khác ngay từ đầu;
+      # đây là lớp phòng thủ thứ hai nếu một đường nào đó vẫn để Spring tự phân tích (U3).
+      strict-servlet-compliance: true
+  mvc:
+    async:
+      # Trần TỔNG thời gian ghi response tải tệp (StreamingResponseBody chạy bất đồng bộ): quá hạn thì Tomcat dừng response và đóng kết nối,
+      # luồng ghi thoát bằng IOException và nhả chỗ trong semaphore tải. Đây là cách duy nhất chặn client đọc chậm (xem server.tomcat ở dưới).
+      request-timeout: ${app.storage.download-timeout:30s}
+
+server:
+  # KHÔNG còn proxy đứng trước (Spring Boot tự chạy HTTPS, xem application-tls.yml): không tin bất kỳ header nào về IP client
+  # (X-Forwarded-For, Forwarded, X-Real-IP...). Client tự đặt được các header đó, tin chúng là để kẻ tấn công chọn IP của mình, né rate limit
+  # và làm sai audit. request.remoteAddr luôn là IP của kết nối TCP. Cố ý KHÔNG có server.tomcat.remoteip.* ở đâu cả.
+  forward-headers-strategy: none
+  # --- Chống slowloris / slow-read (trước đây do Nginx đảm nhiệm; xem README mục "Lớp bảo vệ thay Nginx") ---
+  # Cách Tomcat áp các timeout này (đo thật bằng TlsServerTest, LeaveDownloadSlowReaderTest và thử trên docker compose, xem README):
+  # connection-timeout là thời gian tối đa KHÔNG có tiến triển nào (đọc dòng yêu cầu, header, body, và cả khi GHI response), được tính lại
+  # mỗi khi có byte đi/đến. Nó chặn được slowloris kiểu "mở kết nối rồi im" và gửi header từng giọt cách nhau quá timeout; KHÔNG chặn được
+  # client cố tình gửi đúng 1 byte mỗi (timeout - 1) giây khi gửi yêu cầu (một luồng xử lý bị giữ lâu; Nginx từng chặn bằng cách đệm body).
+  # Phần "không chặn được" này suy ra từ cách tính lại timeout, CHƯA đo trực tiếp. Phía ghi response thì đã đo: kết nối bị cắt sau connection-timeout (8s).
+  # 8s (bước 10, U1; trước đây 15s): rút ngắn thời gian một kết nối im lặng giữ được luồng; vẫn dư cho client di động chậm và tải tệp (mỗi byte đi/đến tính lại).
+  # Việc đọc bỏ thân sau khi request bị từ chối do DisableSwallowOnUnreadBodyValve lo (config/TomcatBodyHardening.kt), cùng max-swallow-size: 0 bên dưới.
+  # Ghi response chậm (tải tệp) có thêm trần TỔNG thời gian riêng: spring.mvc.async.request-timeout (= app.storage.download-timeout).
+  tomcat:
+    connection-timeout: 8s
+    keep-alive-timeout: 10s
+    max-keep-alive-requests: 100
+    # Trần kết nối đồng thời và hàng đợi chấp nhận: vượt thì từ chối ở tầng TCP thay vì xếp hàng vô hạn. Luồng xử lý có trần để RAM (mỗi luồng
+    # ~1 MB stack) và connection DB (pool 10) không bị kéo cạn bởi nhiều kết nối chậm.
+    # 300 (không phải 1000): mỗi kết nối TLS tốn ~50-70 KB bộ đệm, 300 x 70 KB ~ 21 MB nằm trong ngân sách RAM của Dockerfile (T10). Nhiều hơn vài trăm kết nối
+    # cho một ứng dụng lớp học là không cần; vượt thì kết nối bị hoãn ở hàng đợi accept-count rồi từ chối.
+    max-connections: 300
+    accept-count: 50
+    threads:
+      max: 50
+      min-spare: 5
+    # Request bị từ chối (401, 413, 415, 429...) khi thân CHƯA gửi hết: Tomcat mặc định đọc bỏ phần còn lại (tới max-swallow-size) TRÊN LUỒNG XỬ LÝ rồi mới
+    # dùng lại kết nối, nên client nhỏ giọt thân sau khi nhận 401 vẫn giữ luồng (T2, đã đo: 401 sau 6 ms nhưng luồng bị giữ >= 10 giây). Đặt 0: trả lời xong là
+    # ĐÓNG kết nối, không đọc bỏ byte nào. Request đã đọc hết thân (trường hợp bình thường) không bị ảnh hưởng, vẫn dùng lại kết nối được.
+    max-swallow-size: 0
+    # Form x-www-form-urlencoded tối đa chừng này (API chỉ dùng JSON; ngang trần thân của app.limits.max-body-bytes)
+    max-http-form-post-size: 64KB
+  max-http-request-header-size: 8KB
+  error:
+    include-stacktrace: never
+    include-message: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Tối thiểu: chỉ health. Không info/metrics/env/beans/heapdump...
+        include: health
+
+app:
+  jwt:
+    secret: ${APP_JWT_SECRET}
+    issuer: kstudy-api
+    access-ttl: 15m
+    refresh-ttl: 14d
+  crypto:
+    aes-key: ${APP_AES_KEY}
+    hmac-key: ${APP_HMAC_KEY}
+  qr:
+    secret: ${APP_QR_SECRET}
+    step-seconds: 15
+    grace-steps: 1
+  security:
+    max-failed-logins: 5
+    lock-duration: 15m
+    # Hạn dùng của mật khẩu tạm do server sinh (tạo tài khoản, đặt lại, import); hết hạn thì không đăng nhập được, admin phải cấp lại
+    temp-password-ttl: ${APP_TEMP_PASSWORD_TTL:72h}
+    allow-self-register: ${APP_ALLOW_SELF_REGISTER:false}
+    max-clock-skew: 60s
+    max-location-accuracy-meters: 150
+    reject-mock-location: true
+    reject-compromised-device: true
+    reject-developer-options: ${APP_REJECT_DEVELOPER_OPTIONS:false}
+  limits:
+    # Thân request KHÔNG phải multipart tối đa chừng này byte (413 BODY_TOO_LARGE theo Content-Length, hoặc khi đếm nếu chunked). Cũng là trần tài liệu JSON của Jackson.
+    max-body-bytes: 65536
+    # Số request đang xử lý ĐỒNG THỜI tối đa theo IP kết nối; vượt thì 429 ngay. Đặt dưới nhiều lần so với threads.max (50) để một IP không chiếm hết luồng.
+    max-concurrent-requests-per-ip: 8
+    # Tổng thời gian tối đa client được dùng để gửi hết thân (tính từ lúc bắt đầu đọc): quá hạn thì 408 và đóng kết nối
+    json-read-timeout: 10s
+    multipart-read-timeout: 90s
+    # Chuỗi dài nhất Jackson chịu đọc (lý do nghỉ tối đa 1000 ký tự)
+    max-json-string-length: 16000
+  rate-limit:
+    # V1: KHÔNG đặt check-in-per-minute / general-per-minute / download-per-minute ở đây. Trần theo IP của endpoint đã xác thực
+    # chỉ là lưới đỡ cao (mặc định 300/1200/300 trong AppProperties.RateLimit) để cả lớp sau một IP NAT không bị 429;
+    # trần thật theo người dùng là user-*-per-minute. Đặt lại giá trị thấp ở đây sẽ đè mặc định đó (test RateLimitYamlTest canh).
+    auth-per-minute: 10
+    # Đăng nhập: đếm thêm theo tên đăng nhập (chuẩn hóa), để đổi IP không né được
+    login-per-username-per-minute: 10
+    # Dải NAT tin cậy, phân tách bằng dấu phẩy (vd "192.168.10.0/24,10.0.0.0/16"). Rỗng = không dải nào.
+    trusted-nat-cidrs: ${APP_RATE_LIMIT_TRUSTED_NAT_CIDRS:}
+  storage:
+    # Thư mục lưu file minh chứng: ngoài webroot, không được ánh xạ ra HTTP
+    dir: ${APP_STORAGE_DIR:./data/uploads}
+    max-file-bytes: ${APP_UPLOAD_MAX_FILE_BYTES:5242880}
+    max-files-per-request: 3
+    # Hạn mức dung lượng tệp mỗi sinh viên trong cửa sổ quota-window-days ngày (chống làm đầy đĩa)
+    max-bytes-per-student-in-window: ${APP_STORAGE_MAX_BYTES_PER_STUDENT:52428800}
+    quota-window-days: 30
+    # Số lượt tải tệp minh chứng đồng thời tối đa (mỗi lượt tốn vài bản sao của tệp trong RAM); hết chỗ thì 429 ngay
+    max-concurrent-downloads: ${APP_STORAGE_MAX_CONCURRENT_DOWNLOADS:4}
+    # Tổng thời gian tối đa để ghi xong một response tải tệp (cũng là hạn của spring.mvc.async.request-timeout)
+    download-timeout: 30s
+    # Số lượt upload multipart đồng thời tối đa trên toàn máy chủ (UploadConcurrencyFilter); hết chỗ thì 429 ngay
+    max-concurrent-uploads: ${APP_STORAGE_MAX_CONCURRENT_UPLOADS:2}
+    # Mỗi người dùng (id trong token) tối đa chừng này upload cùng lúc, và chừng này lượt tải cùng lúc (ngoài trần toàn hệ thống). Hết thì 429 ngay.
+    max-concurrent-uploads-per-user: 1
+    max-concurrent-downloads-per-user: 2
+  leave:
+    # Số đơn đang chờ duyệt tối đa của một sinh viên trong một lớp
+    max-pending-per-class: 5
+    max-past-days: 30
+    max-future-days: 60
+    max-session-age-days: 30
+  ai:
+    # Trợ lý AI (bước 15). Khóa rỗng = tắt (503 AI_DISABLED). Khóa chỉ gửi trong header x-goog-api-key, không bao giờ trong URL hay log.
+    # APP_GEMINI_MODEL rỗng cũng dùng model mặc định (AiService).
+    api-key: ${APP_GEMINI_API_KEY:}
+    model: ${APP_GEMINI_MODEL:gemini-3.5-flash}
+    base-url: https://generativelanguage.googleapis.com
+    timeout: 20s
+    max-concurrent: 16
+    # Token suy nghĩ của mô hình tính vào trần này; đừng đặt thấp (câu trả lời sẽ rỗng). max-response-bytes: trần đọc thân phản hồi Gemini.
+    max-output-tokens: 8192
+    max-response-bytes: 2000000
+  seed:
+    enabled: ${APP_SEED_ENABLED:false}
+    password: ${APP_SEED_PASSWORD:}

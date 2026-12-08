@@ -7,23 +7,19 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import vn.edu.actvn.kstudy.data.location.DeviceLocation
 import vn.edu.actvn.kstudy.data.model.*
-import vn.edu.actvn.kstudy.data.repository.AttendanceStatsRepository
+import vn.edu.actvn.kstudy.data.remote.ApiError
+import vn.edu.actvn.kstudy.data.remote.userMessage
 import vn.edu.actvn.kstudy.data.repository.LeaveRequestRepository
-import vn.edu.actvn.kstudy.data.repository.NotificationRepository
 import vn.edu.actvn.kstudy.data.repository.TeacherRepository
-import vn.edu.actvn.kstudy.data.repository.notificationScope
-import vn.edu.actvn.kstudy.util.AttendanceAnalyzer
 import vn.edu.actvn.kstudy.util.LeaveRequestRules
-import vn.edu.actvn.kstudy.util.NotificationRules
 import vn.edu.actvn.kstudy.util.SessionDates
 
+// Phía giảng viên. Mở phiên/mã QR nằm ở SecureSessionRepository (server ký). Thông báo cho sinh viên
+// (mở phiên, vắng, duyệt đơn) do SERVER tạo trong cùng transaction với sự kiện: app không tạo thông báo nữa.
 class TeacherViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = TeacherRepository(application.applicationContext)
+    private val repository = TeacherRepository()
     private val leaveRepository = LeaveRequestRepository()
-    private val notifications = NotificationRepository()
-    private val attendance = AttendanceStatsRepository()
 
     private val _teacher = MutableLiveData<Teacher?>()
     val teacher: LiveData<Teacher?> = _teacher
@@ -37,15 +33,6 @@ class TeacherViewModel(application: Application) : AndroidViewModel(application)
     private val _activeSession = MutableLiveData<AttendanceSession?>()
     val activeSession: LiveData<AttendanceSession?> = _activeSession
 
-    // True while the phone is being located and the session is being created
-    private val _openingSession = MutableLiveData(false)
-    val openingSession: LiveData<Boolean> = _openingSession
-
-    // The session that has just been opened. The screen clears it after moving to the QR code,
-    // so coming back does not open the QR code a second time.
-    private val _openedSession = MutableLiveData<AttendanceSession?>()
-    val openedSession: LiveData<AttendanceSession?> = _openedSession
-
     private val _records = MutableLiveData<List<AttendanceRecord>>()
     val records: LiveData<List<AttendanceRecord>> = _records
 
@@ -58,164 +45,104 @@ class TeacherViewModel(application: Application) : AndroidViewModel(application)
     private val _operationResult = MutableLiveData<Pair<Boolean, String>>()
     val operationResult: LiveData<Pair<Boolean, String>> = _operationResult
 
-    fun loadTeacher(userId: String) {
+    // Chạy một lần gọi API: lỗi mạng/máy chủ hiện thông báo tiếng Việt thay vì làm app dừng đột ngột
+    private fun launchSafely(failure: String, block: suspend () -> Unit) {
         viewModelScope.launch {
-            val t = repository.getTeacherByUserId(userId)
-            _teacher.value = t
-            if (t != null) {
-                loadClasses(t.id)
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _operationResult.value = Pair(false, if (e is ApiError) e.userMessage() else failure)
             }
         }
     }
 
+    fun loadTeacher(userId: String) {
+        launchSafely("Không tải được thông tin giáo viên!") {
+            val t = repository.getTeacherByUserId(userId)
+            _teacher.value = t
+            if (t != null) loadClasses(t.id)
+        }
+    }
+
     fun loadClasses(teacherId: String) {
-        viewModelScope.launch {
+        launchSafely("Không tải được danh sách lớp!") {
             _classes.value = repository.getClassesForTeacher(teacherId)
         }
     }
 
     fun loadClassStudents(classId: String) {
-        viewModelScope.launch {
+        launchSafely("Không tải được danh sách học sinh!") {
             _classStudents.value = repository.getStudentsForClass(classId)
         }
     }
 
     fun loadActiveSession(classId: String) {
-        viewModelScope.launch {
+        launchSafely("Không tải được phiên điểm danh!") {
             val sess = repository.getActiveSession(classId)
             _activeSession.value = sess
             if (sess != null) {
-                loadRecordsForSession(sess.id)
+                _records.value = repository.getRecordsForSession(sess.id)
             } else {
                 _records.value = emptyList()
             }
         }
     }
 
-    fun createSession(classId: String, lateAfterMinutes: Int) {
-        if (_openingSession.value == true) return
-        _openingSession.value = true
-        viewModelScope.launch {
-            val session = try {
-                // Null when the teacher refused the permission or the phone has no position:
-                // the session is then opened without a location check.
-                val position = DeviceLocation.current(getApplication())
-                val sessId = repository.createAttendanceSession(classId, lateAfterMinutes, position)
-                if (sessId.isNotEmpty()) repository.getActiveSession(classId) else null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                null
-            }
-            _openingSession.value = false
-            if (session != null) {
-                _activeSession.value = session
-                _openedSession.value = session
-                notifyStudents(classId) { (courseClass, studentIds) ->
-                    NotificationRules.sessionOpened(courseClass, session.id, studentIds, System.currentTimeMillis())
-                }
-            } else {
-                _operationResult.value = Pair(false, "Mở phiên điểm danh thất bại!")
-            }
-        }
-    }
-
-    fun clearOpenedSession() {
-        _openedSession.value = null
-    }
-
     fun closeSession(sessionId: String, classId: String) {
-        viewModelScope.launch {
+        launchSafely("Đóng phiên điểm danh thất bại!") {
             repository.closeAttendanceSession(sessionId)
             loadActiveSession(classId)
             _operationResult.value = Pair(true, "Đã đóng phiên điểm danh!")
         }
-        notificationScope.launch { notifyOfClosedSession(sessionId, classId) }
-    }
-
-    // Tells the students the closed session leaves absent what it did to their attendance score.
-    // The figures come from the same analysis as the statistics screen, so they always agree.
-    private suspend fun notifyOfClosedSession(sessionId: String, classId: String) {
-        try {
-            // Closing twice changes nothing; waiting for it here makes sure the analysis below
-            // already counts this session, whatever became of the coroutine of the screen
-            repository.closeAttendanceSession(sessionId)
-            val data = attendance.getClassAttendance(classId) ?: return
-            val notices = NotificationRules.sessionClosed(
-                AttendanceAnalyzer.analyzeClass(data), sessionId, System.currentTimeMillis()
-            )
-            notifications.sendQuietly(notices.send, notices.withdrawIds)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // The session is closed either way; only the notifications are missing
-        }
-    }
-
-    // Sends what `build` makes of the class and its students. Runs after the action it reports
-    // has succeeded and never fails it.
-    private fun notifyStudents(classId: String, build: (Pair<CourseClass, List<String>>) -> List<AppNotification>) {
-        notificationScope.launch {
-            try {
-                val recipients = repository.getClassWithStudentIds(classId) ?: return@launch
-                notifications.sendQuietly(build(recipients))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Only the notifications are missing
-            }
-        }
     }
 
     fun loadRecordsForSession(sessionId: String) {
-        viewModelScope.launch {
+        launchSafely("Không tải được bản ghi điểm danh!") {
             _records.value = repository.getRecordsForSession(sessionId)
         }
     }
 
-    fun updateRecordStatus(recordId: String, sessionId: String, status: String, timeMarked: String) {
-        viewModelScope.launch {
-            val ok = repository.updateRecordStatus(recordId, status, timeMarked)
-            if (ok) {
-                loadRecordsForSession(sessionId)
-            }
+    // Sửa tay: server ghi trạng thái mới cùng lý do vào audit (giá trị cũ/mới); app không tự ghi gì vào bản ghi
+    fun updateRecordStatus(sessionId: String, studentId: String, status: String, reason: String) {
+        if (reason.trim().length < MIN_REASON) {
+            _operationResult.value = Pair(false, "Vui lòng nhập lý do sửa (ít nhất $MIN_REASON ký tự)!")
+            return
+        }
+        launchSafely("Không lưu được thay đổi. Vui lòng thử lại!") {
+            repository.updateRecordStatus(sessionId, studentId, status, reason)
+            loadRecordsForSession(sessionId)
         }
     }
 
     fun loadPastSessions(classId: String) {
-        viewModelScope.launch {
+        launchSafely("Không tải được lịch sử phiên điểm danh!") {
             val list = repository.getPastSessionsForClass(classId)
             _pastSessions.value = list.sortedByDescending { SessionDates.toMillis(it.date) }
         }
     }
 
     fun loadLeaveRequests(classId: String) {
-        viewModelScope.launch {
-            try {
-                _leaveRequests.value = LeaveRequestRules.sorted(leaveRepository.getForClass(classId))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _operationResult.value = Pair(false, "Không tải được đơn xin nghỉ!")
-            }
+        launchSafely("Không tải được đơn xin nghỉ!") {
+            _leaveRequests.value = LeaveRequestRules.sorted(leaveRepository.getForClass(classId))
         }
     }
 
-    fun decideLeaveRequest(request: LeaveRequest, approve: Boolean) {
-        viewModelScope.launch {
-            try {
-                leaveRepository.decide(request, approve)
-                loadLeaveRequests(request.classId)
-                notifyStudents(request.classId) { (courseClass, _) ->
-                    listOf(
-                        NotificationRules.leaveDecided(request, courseClass.name, approve, System.currentTimeMillis())
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _operationResult.value = Pair(false, "Không lưu được quyết định. Vui lòng thử lại!")
-            }
+    // Từ chối bắt buộc có ghi chú; server đổi trạng thái đơn VÀ điểm danh (EXCUSED) trong cùng một transaction
+    fun decideLeaveRequest(request: LeaveRequest, approve: Boolean, note: String = "") {
+        if (!approve && note.isBlank()) {
+            _operationResult.value = Pair(false, "Vui lòng nhập lý do từ chối!")
+            return
         }
+        launchSafely("Không lưu được quyết định. Vui lòng thử lại!") {
+            leaveRepository.decide(request, approve, note)
+            loadLeaveRequests(request.classId)
+        }
+    }
+
+    companion object {
+        // Lý do sửa điểm danh server yêu cầu 3-500 ký tự
+        const val MIN_REASON = 3
     }
 }

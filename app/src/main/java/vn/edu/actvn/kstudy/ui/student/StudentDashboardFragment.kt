@@ -22,6 +22,7 @@ import vn.edu.actvn.kstudy.util.ScheduleUtils
 import vn.edu.actvn.kstudy.util.StatusCount
 import vn.edu.actvn.kstudy.viewmodel.KstudyViewModelFactory
 import vn.edu.actvn.kstudy.viewmodel.StatsViewModel
+import vn.edu.actvn.kstudy.ui.common.showErrorsOf
 import vn.edu.actvn.kstudy.viewmodel.StudentViewModel
 
 class StudentDashboardFragment : Fragment() {
@@ -54,6 +55,7 @@ class StudentDashboardFragment : Fragment() {
         val view = inflater.inflate(R.layout.fragment_student_dashboard, container, false)
 
         viewModel = ViewModelProvider(this)[StudentViewModel::class.java]
+        showErrorsOf(viewModel)
         statsViewModel = ViewModelProvider(this, KstudyViewModelFactory)[StatsViewModel::class.java]
 
         val tvWelcome = view.findViewById<TextView>(R.id.tvStudentDashboardWelcome)

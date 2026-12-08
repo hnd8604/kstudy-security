@@ -3,7 +3,7 @@ package vn.edu.actvn.kstudy.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import vn.edu.actvn.kstudy.data.ai.AiService
-import vn.edu.actvn.kstudy.data.ai.GeminiAiService
+import vn.edu.actvn.kstudy.data.ai.ApiAiService
 import vn.edu.actvn.kstudy.data.repository.AttendanceDataSource
 import vn.edu.actvn.kstudy.data.repository.AttendanceStatsRepository
 import vn.edu.actvn.kstudy.data.repository.StudentImportRepository
@@ -12,14 +12,14 @@ import vn.edu.actvn.kstudy.data.repository.StudentImportStore
 // Creates the ViewModels that take their dependencies through the constructor
 object KstudyViewModelFactory : ViewModelProvider.Factory {
 
-    // UI tests replace these with in-memory fakes, so the screens can run without Firebase and Gemini
+    // Test giao diện thay các hàm này bằng bản giả trong bộ nhớ để màn hình chạy được mà không cần backend
     var dataSourceProvider: () -> AttendanceDataSource = { AttendanceStatsRepository() }
-    var aiServiceProvider: () -> AiService = { GeminiAiService() }
+    var aiServiceProvider: () -> AiService = { ApiAiService() }
     var importStoreProvider: () -> StudentImportStore = { StudentImportRepository() }
 
     fun useRealServices() {
         dataSourceProvider = { AttendanceStatsRepository() }
-        aiServiceProvider = { GeminiAiService() }
+        aiServiceProvider = { ApiAiService() }
         importStoreProvider = { StudentImportRepository() }
     }
 

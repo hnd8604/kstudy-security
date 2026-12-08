@@ -19,12 +19,14 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import vn.edu.actvn.kstudy.R
+import vn.edu.actvn.kstudy.security.SecureScreen
 import vn.edu.actvn.kstudy.data.model.Teacher
 import vn.edu.actvn.kstudy.ui.adapter.TeacherAdapter
 import vn.edu.actvn.kstudy.ui.common.FormFields
 import vn.edu.actvn.kstudy.ui.common.ListState
 import vn.edu.actvn.kstudy.ui.common.PersonalFields
 import vn.edu.actvn.kstudy.ui.common.ResetPasswordDialog
+import vn.edu.actvn.kstudy.ui.common.TemporaryPasswordDialog
 import vn.edu.actvn.kstudy.util.ProfileRules
 import vn.edu.actvn.kstudy.viewmodel.AdminViewModel
 import java.util.*
@@ -36,6 +38,15 @@ class ManageTeachersFragment : Fragment() {
     private var allTeachers = listOf<Teacher>()
     private lateinit var listState: ListState
     private var loaded = false
+
+    // Hộp thoại mật khẩu tạm đang mở (giữ để đóng khi giao diện bị hủy, không làm mất mật khẩu trong ViewModel)
+    private var credentialsDialog: androidx.appcompat.app.AlertDialog? = null
+
+    override fun onCreate(saved: Bundle?) {
+        super.onCreate(saved)
+        // Danh sách và hộp thoại sửa có số điện thoại, email của người khác: chặn chụp màn hình
+        SecureScreen.protect(this)
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -53,8 +64,8 @@ class ManageTeachersFragment : Fragment() {
             onEditClick = { teacher -> showEditDialog(teacher) },
             onDeleteClick = { teacher -> showDeleteConfirm(teacher) },
             onResetPasswordClick = { teacher ->
-                ResetPasswordDialog.show(requireContext(), teacher.name) { newPassword ->
-                    viewModel.resetPassword(teacher.userId, teacher.name, newPassword)
+                ResetPasswordDialog.show(requireContext(), teacher.name) {
+                    viewModel.resetPassword(teacher.userId, teacher.name)
                 }
             }
         )
@@ -84,9 +95,24 @@ class ManageTeachersFragment : Fragment() {
             Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
         }
 
+        // Mật khẩu tạm do server sinh (tài khoản mới / đặt lại): hiện trong hộp thoại FLAG_SECURE để admin chép
+        viewModel.credentials.observe(viewLifecycleOwner) { issued ->
+            if (issued == null || credentialsDialog?.isShowing == true) return@observe
+            credentialsDialog = TemporaryPasswordDialog.show(requireContext(), issued.credentials, issued.newAccount) {
+                viewModel.clearCredentials()
+            }
+        }
+
         viewModel.loadTeachers()
 
         return view
+    }
+
+    override fun onDestroyView() {
+        // Đóng hộp thoại nhưng KHÔNG xóa mật khẩu khỏi ViewModel: xoay màn hình thì hiện lại
+        credentialsDialog?.dismiss()
+        credentialsDialog = null
+        super.onDestroyView()
     }
 
     private fun filterList(query: String) {
@@ -118,12 +144,14 @@ class ManageTeachersFragment : Fragment() {
         // These fields are required; an empty one is marked where it is. The department, the
         // degree and the personal details may stay empty.
         val fields = FormFields.required(
-            dialogView, R.id.tilUsername, R.id.tilPassword,
+            dialogView, R.id.tilUsername,
             R.id.tilTeacherName, R.id.tilTeacherSub, R.id.tilTeacherPhone
         )
 
+        // Không nhập mật khẩu: server sinh mật khẩu tạm, hiện cho admin sau khi lưu
+        dialogView.findViewById<View>(R.id.tilPassword).visibility = View.GONE
+
         val etUser = dialogView.findViewById<EditText>(R.id.etTeacherUser)
-        val etPass = dialogView.findViewById<EditText>(R.id.etTeacherPass)
         val etName = dialogView.findViewById<EditText>(R.id.etTeacherName)
         val etSub = dialogView.findViewById<EditText>(R.id.etTeacherSub)
         val etDepartment = dialogView.findViewById<EditText>(R.id.etTeacherDepartment)
@@ -139,7 +167,6 @@ class ManageTeachersFragment : Fragment() {
 
         btnSave.setOnClickListener {
             val user = etUser.text.toString().trim()
-            val pass = etPass.text.toString().trim()
             val name = etName.text.toString().trim()
             val sub = etSub.text.toString().trim()
             val department = etDepartment.text.toString().trim()
@@ -154,7 +181,6 @@ class ManageTeachersFragment : Fragment() {
 
             viewModel.addTeacher(
                 username = user,
-                pass = pass,
                 teacher = Teacher(
                     name = name,
                     subject = sub,
@@ -244,11 +270,17 @@ class ManageTeachersFragment : Fragment() {
         )
     }
 
+    // "Xóa" giáo viên = khóa tài khoản (lịch sử điểm danh được giữ); tài khoản đã khóa thì nút này mở khóa
     private fun showDeleteConfirm(teacher: Teacher) {
+        if (!teacher.enabled) {
+            viewModel.setTeacherEnabled(teacher.userId, true)
+            return
+        }
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Xác nhận xóa")
-            .setMessage("Bạn có chắc chắn muốn xóa giáo viên ${teacher.name} khỏi hệ thống không?")
-            .setPositiveButton("Xóa") { _, _ ->
+            .setTitle("Khóa tài khoản")
+            .setMessage("Khóa tài khoản giáo viên ${teacher.name}? Họ sẽ không đăng nhập được nữa, " +
+                "nhưng lịch sử điểm danh được giữ lại. Bạn có thể mở khóa sau.")
+            .setPositiveButton("Khóa") { _, _ ->
                 viewModel.deleteTeacher(teacher.userId)
             }
             .setNegativeButton("Hủy", null)

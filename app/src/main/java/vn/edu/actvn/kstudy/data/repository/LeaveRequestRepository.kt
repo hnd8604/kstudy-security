@@ -1,117 +1,57 @@
 package vn.edu.actvn.kstudy.data.repository
 
-import com.google.android.gms.tasks.Tasks
-import com.google.firebase.firestore.DocumentReference
-import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import vn.edu.actvn.kstudy.data.model.LeaveAttachment
 import vn.edu.actvn.kstudy.data.model.LeaveRequest
-import vn.edu.actvn.kstudy.data.model.LeaveStatus
-import vn.edu.actvn.kstudy.util.LeaveRequestRules
+import vn.edu.actvn.kstudy.data.remote.Api
+import vn.edu.actvn.kstudy.data.remote.ApiError
+import vn.edu.actvn.kstudy.data.remote.ApiLeaveRequest
+import vn.edu.actvn.kstudy.data.remote.FilePart
+import vn.edu.actvn.kstudy.util.ApiDates
+import vn.edu.actvn.kstudy.util.AttachmentRules
 
-// Leave requests live in the `leaveRequests` collection. Unlike the older repositories these
-// methods let Firestore errors through, so the ViewModels can tell the user what went wrong.
+// Đơn xin nghỉ qua backend (/api/leave-requests). Mọi hàm ném ApiError (thông báo tiếng Việt của server)
+// để ViewModel báo đúng nguyên nhân. Việc đổi trạng thái điểm danh khi duyệt đơn do SERVER làm, cùng transaction:
+// app không tự ghi EXCUSED nữa.
 class LeaveRequestRepository {
-    private val firestore = FirebaseFirestore.getInstance()
 
-    private suspend fun <T> await(task: com.google.android.gms.tasks.Task<T>): T = withContext(Dispatchers.IO) {
-        Tasks.await(task)
+    // Đơn của chính sinh viên cho một lớp (server chỉ trả đơn của người giữ token)
+    suspend fun getForStudent(@Suppress("UNUSED_PARAMETER") studentId: String, classId: String): List<LeaveRequest> =
+        fetchAllPages("leave-requests/me", ApiLeaveRequest::from)
+            .filter { it.classId.toString() == classId }
+            .map { it.toLeaveRequest() }
+
+    suspend fun getForClass(classId: String): List<LeaveRequest> =
+        fetchAllPages("classes/${apiId(classId)}/leave-requests", ApiLeaveRequest::from).map { it.toLeaveRequest() }
+
+    // Gửi đơn cho đúng một ngày (request.date dạng dd/MM/yyyy). Id sinh viên lấy từ token ở server, không gửi.
+    // files: minh chứng (JPEG/PNG/PDF, tối đa 3 tệp, mỗi tệp 5 MB; server kiểm tra theo nội dung thật).
+    suspend fun submit(request: LeaveRequest, files: List<FilePart> = emptyList()): LeaveRequest {
+        val leaveDate = ApiDates.appDateToIso(request.date) ?: throw IllegalArgumentException("Ngày xin nghỉ không hợp lệ")
+        val data = JSONObject().put("reason", request.reason.trim()).put("leaveDate", leaveDate)
+        val json = Api.client().postMultipart("classes/${apiId(request.classId)}/leave-requests", data, files)
+        return ApiLeaveRequest.from(JSONObject(json)).toLeaveRequest()
     }
 
-    suspend fun getForStudent(studentId: String, classId: String): List<LeaveRequest> {
-        val querySnapshot = await(
-            firestore.collection(COLLECTION)
-                .whereEqualTo("studentId", studentId)
-                .whereEqualTo("classId", classId)
-                .get()
+    // Duyệt (note tùy chọn) hoặc từ chối (note bắt buộc, server trả NOTE_REQUIRED nếu trống)
+    suspend fun decide(request: LeaveRequest, approve: Boolean, note: String = ""): LeaveRequest {
+        val body = JSONObject().apply { if (note.isNotBlank()) put("note", note.trim()) }
+        val action = if (approve) "approve" else "reject"
+        val json = Api.client().post("leave-requests/${apiId(request.id)}/$action", body)
+        return ApiLeaveRequest.from(JSONObject(json)).toLeaveRequest()
+    }
+
+    // Tải nội dung một tệp minh chứng (server ghi audit mỗi lượt). Tối đa MAX_DOWNLOAD_BYTES: vượt thì ApiError FILE_TOO_LARGE.
+    // Loại tệp lấy theo NỘI DUNG (JPEG/PNG/PDF), không tin Content-Type hay tên do server báo; sai thì từ chối.
+    suspend fun downloadAttachment(request: LeaveRequest, attachment: LeaveAttachment): DownloadedAttachment {
+        val bytes = Api.client().getBytes(
+            "leave-requests/${apiId(request.id)}/attachments/${apiId(attachment.id)}",
+            AttachmentRules.MAX_DOWNLOAD_BYTES
         )
-        return querySnapshot.documents.map { it.toLeaveRequest() }
-    }
-
-    suspend fun getForClass(classId: String): List<LeaveRequest> {
-        val querySnapshot = await(
-            firestore.collection(COLLECTION)
-                .whereEqualTo("classId", classId)
-                .get()
-        )
-        return querySnapshot.documents.map { it.toLeaveRequest() }
-    }
-
-    suspend fun submit(request: LeaveRequest) {
-        await(
-            firestore.collection(COLLECTION).add(
-                mapOf(
-                    "classId" to request.classId,
-                    "studentId" to request.studentId,
-                    "studentName" to request.studentName,
-                    "studentCode" to request.studentCode,
-                    "date" to request.date,
-                    "reason" to request.reason,
-                    "status" to request.status,
-                    "createdAt" to request.createdAt
-                )
-            )
-        )
-    }
-
-    // Students of the class whose absence on that day ("dd/MM/yyyy") has already been approved
-    suspend fun excusedStudentIds(classId: String, date: String): Set<String> {
-        val querySnapshot = await(
-            firestore.collection(COLLECTION)
-                .whereEqualTo("classId", classId)
-                .whereEqualTo("date", date)
-                .whereEqualTo("status", LeaveStatus.APPROVED)
-                .get()
-        )
-        return querySnapshot.documents.mapNotNull { it.getString("studentId") }.toSet()
-    }
-
-    // The decision and its effect on the attendance records are saved in one batch: a request can
-    // never stay "pending" while the reports already count the absence as excused, or the reverse.
-    suspend fun decide(request: LeaveRequest, approve: Boolean) {
-        val batch = firestore.batch()
-        if (approve) {
-            for ((record, excused) in absencesToExcuse(request)) {
-                batch.update(record, "status", excused)
-            }
-        }
-        batch.update(
-            firestore.collection(COLLECTION).document(request.id),
-            "status", if (approve) LeaveStatus.APPROVED else LeaveStatus.REJECTED
-        )
-        await(batch.commit())
-    }
-
-    // If the lesson has already been held, the student's absence in it becomes an excused one:
-    // returns those records with their new status. A lesson that has not been opened yet is
-    // handled when its session is created.
-    private suspend fun absencesToExcuse(request: LeaveRequest): List<Pair<DocumentReference, String>> {
-        val sessionsSnapshot = await(
-            firestore.collection("sessions")
-                .whereEqualTo("classId", request.classId)
-                .get()
-        )
-        val sessionsThatDay = sessionsSnapshot.documents.filter { (it.getString("date") ?: "").startsWith(request.date) }
-        val changes = mutableListOf<Pair<DocumentReference, String>>()
-        for (sessionDoc in sessionsThatDay) {
-            val recordsSnapshot = await(
-                firestore.collection("records")
-                    .whereEqualTo("sessionId", sessionDoc.id)
-                    .whereEqualTo("studentId", request.studentId)
-                    .get()
-            )
-            for (recordDoc in recordsSnapshot.documents) {
-                val current = recordDoc.getString("status") ?: ""
-                val excused = LeaveRequestRules.statusAfterApproval(current)
-                if (excused != current) {
-                    changes.add(recordDoc.reference to excused)
-                }
-            }
-        }
-        return changes
-    }
-
-    private companion object {
-        const val COLLECTION = "leaveRequests"
+        val type = AttachmentRules.sniffType(bytes)
+            ?: throw ApiError(0, "FILE_INVALID", "Tệp minh chứng không đúng định dạng nên không mở")
+        return DownloadedAttachment(bytes, type)
     }
 }
+
+class DownloadedAttachment(val bytes: ByteArray, val contentType: String)

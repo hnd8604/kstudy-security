@@ -54,6 +54,15 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:textAppearance="@style/TextAppearance.Kstudy.Body.Secondary" />
+
+            <TextView
+                android:id="@+id/tvStudentTempPassword"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:textColor="?attr/colorError"
+                android:textAppearance="@style/TextAppearance.Kstudy.Caption"
+                android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 
@@ -76,6 +85,14 @@
             style="@style/Widget.Kstudy.Button.Text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnDevicesStudent"
+            style="@style/Widget.Kstudy.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Thiết bị"
             android:visibility="gone" />
 
         <Button

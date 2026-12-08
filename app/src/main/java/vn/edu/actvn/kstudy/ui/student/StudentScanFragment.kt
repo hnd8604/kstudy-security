@@ -12,6 +12,8 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import vn.edu.actvn.kstudy.R
 import vn.edu.actvn.kstudy.data.location.DeviceLocation
+import vn.edu.actvn.kstudy.security.SecureScreen
+import vn.edu.actvn.kstudy.ui.common.showErrorsOf
 import vn.edu.actvn.kstudy.viewmodel.StudentViewModel
 
 class StudentScanFragment : Fragment() {
@@ -25,14 +27,8 @@ class StudentScanFragment : Fragment() {
         if (result.contents == null) {
             Toast.makeText(requireContext(), "Đã hủy quét", Toast.LENGTH_SHORT).show()
         } else {
-            val qrText = result.contents
-            val etCode = view?.findViewById<EditText>(R.id.etScanCode)
-            etCode?.setText(qrText)
-
-            val studentId = viewModel.student.value?.id ?: ""
-            if (studentId.isNotEmpty()) {
-                viewModel.markAttendance(studentId, qrText, System.currentTimeMillis())
-            }
+            // Mã QR sống ~15 giây: gửi ngay, không hiện vào ô nhập (không để lộ mã trên màn hình)
+            viewModel.markAttendance(result.contents)
         }
     }
 
@@ -60,6 +56,7 @@ class StudentScanFragment : Fragment() {
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
+        SecureScreen.protect(this)
         arguments?.let {
             studentUserId = it.getString("userId") ?: ""
         }
@@ -72,6 +69,7 @@ class StudentScanFragment : Fragment() {
         val view = inflater.inflate(R.layout.fragment_student_scan, container, false)
 
         viewModel = ViewModelProvider(this)[StudentViewModel::class.java]
+        showErrorsOf(viewModel)
 
         val etCode = view.findViewById<EditText>(R.id.etScanCode)
         val btnSubmit = view.findViewById<Button>(R.id.btnSubmitScanCode)
@@ -98,23 +96,21 @@ class StudentScanFragment : Fragment() {
             }
         }
 
-        viewModel.student.observe(viewLifecycleOwner) { student ->
-            if (student != null) {
-                // Keep context updated
+        btnSubmit.setOnClickListener {
+            val code = etCode.text.toString().trim()
+            withLocationPermission {
+                viewModel.markAttendance(code)
             }
         }
 
-        btnSubmit.setOnClickListener {
-            val studentId = viewModel.student.value?.id ?: ""
-            if (studentId.isEmpty()) {
-                Toast.makeText(requireContext(), "Lỗi tải thông tin học sinh!", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val code = etCode.text.toString().trim()
-            val typedAt = System.currentTimeMillis()
-            withLocationPermission {
-                viewModel.markAttendance(studentId, code, typedAt)
-            }
+        // Máy root / máy ảo / bật Developer Options: báo trước, server có thể từ chối
+        val warnings = viewModel.deviceWarnings()
+        if (warnings.isNotEmpty()) {
+            Toast.makeText(
+                requireContext(),
+                "Cảnh báo: ${warnings.joinToString("; ")}. Máy chủ có thể từ chối điểm danh.",
+                Toast.LENGTH_LONG
+            ).show()
         }
 
         viewModel.checkingIn.observe(viewLifecycleOwner) { checking ->
@@ -133,8 +129,6 @@ class StudentScanFragment : Fragment() {
                 viewModel.clearAttendanceResult()
             }
         }
-
-        viewModel.loadStudent(studentUserId)
 
         return view
     }

@@ -1,0 +1,54 @@
+# Profile "tls": Spring Boot (Tomcat nhúng) TỰ chạy HTTPS, không có proxy phía trước. Bật bằng SPRING_PROFILES_ACTIVE=tls.
+# Dockerfile và docker-compose.yml luôn bật profile này; kèm APP_TLS_REQUIRED=true thì thiếu chứng chỉ là container KHÔNG khởi động
+# (TlsFailFastListener, thông báo tiếng Việt), không bao giờ lặng lẽ chạy HTTP.
+# Khi phát triển (./gradlew bootRun) không đặt profile này thì chạy HTTP thường trên cổng 8080 và test (MockMvc) không cần chứng chỉ.
+#
+# Biến môi trường: KSTUDY_TLS_CERT (đường dẫn server.crt, có thể gồm cả chuỗi chứng chỉ trung gian), KSTUDY_TLS_KEY (đường dẫn server.key,
+# PKCS#8 PEM không mật khẩu; tạo bằng scripts/gen-certs.sh).
+app:
+  tls:
+    cert: ${KSTUDY_TLS_CERT:}
+    key: ${KSTUDY_TLS_KEY:}
+
+spring:
+  ssl:
+    bundle:
+      pem:
+        kstudy:
+          # Chỉ có keystore (chứng chỉ + khóa của server). Không có truststore: server không yêu cầu chứng chỉ client (server.ssl.client-auth = none)
+          keystore:
+            certificate: file:${app.tls.cert}
+            private-key: file:${app.tls.key}
+          options:
+            # Chỉ TLS 1.2 và 1.3 (TLS 1.0/1.1 và SSLv3 bị bỏ). Chỉ cipher ECDHE (bảo mật chuyển tiếp) + AEAD (GCM/ChaCha20-Poly1305):
+            # không CBC, không trao đổi khóa RSA tĩnh, không SHA-1. Tên TLS 1.3 (TLS_AES_*, TLS_CHACHA20_*) đứng chung danh sách với tên TLS 1.2.
+            enabled-protocols: [TLSv1.3, TLSv1.2]
+            ciphers:
+              - TLS_AES_256_GCM_SHA384
+              - TLS_AES_128_GCM_SHA256
+              - TLS_CHACHA20_POLY1305_SHA256
+              - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+              - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+              - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+              - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+              - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+              - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+
+server:
+  # Cổng HTTPS (mặc định 8443: không cần quyền bind cổng < 1024 nên không cần cap NET_BIND_SERVICE). KHÔNG có cổng HTTP thường nào,
+  # cũng KHÔNG có chuyển hướng HTTP -> HTTPS: máy khách phải gọi thẳng https://. Ai gọi http:// vào cổng này chỉ nhận lỗi TLS/400, không có dữ liệu API.
+  port: ${KSTUDY_HTTPS_PORT:8443}
+  ssl:
+    bundle: kstudy
+    client-auth: none
+
+management:
+  # Cổng quản trị RIÊNG, chỉ nghe trên loopback TRONG container, HTTP thường, KHÔNG publish ra ngoài (docker-compose.yml không có ports cho 8081).
+  # Dùng cho healthcheck của Docker (busybox wget không gọi được HTTPS tự ký). Trên cổng HTTPS chính không có /actuator nào (404/401).
+  # Chỉ lộ endpoint health (management.endpoints.web.exposure.include trong application.yml).
+  server:
+    port: ${KSTUDY_MANAGEMENT_PORT:8081}
+    address: 127.0.0.1
+    # PHẢI tắt tường minh: nếu không, cổng quản trị kế thừa server.ssl của cổng chính và trở thành HTTPS (curl/wget http:// nhận 400)
+    ssl:
+      enabled: false

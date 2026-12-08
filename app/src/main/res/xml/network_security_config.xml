@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cấm HTTP thường cho mọi kết nối và chỉ tin CA hệ thống (không tin CA người dùng tự cài, ví dụ proxy chặn bắt gói tin).
+     Kết nối tới backend Kstudy còn chặt hơn: OkHttp chỉ tin CA riêng của server và ghim khóa (data/remote/SecureHttp.kt). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

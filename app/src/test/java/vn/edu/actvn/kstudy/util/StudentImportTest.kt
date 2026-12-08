@@ -18,6 +18,45 @@ class StudentImportTest {
     private fun failure(vararg rows: List<String>): String? =
         assertThrows(ImportFileException::class.java) { StudentImport.preview(rows.toList()) }.message
 
+    // --- Mã sinh viên không phân biệt hoa/thường (server chuẩn hóa về chữ hoa) ---
+
+    @Test
+    fun preview_uppercasesTheStudentCode_andKeepsTheUsernameLowerCase() {
+        val entry = preview(header, listOf("1", "Nguyễn Văn An", "at180101", "AT18A")).rows[0].entry
+
+        assertEquals("AT180101", entry.student.studentCode)
+        assertEquals("at180101", entry.username)
+    }
+
+    @Test
+    fun preview_codesThatDifferOnlyByCaseAreDuplicates() {
+        val preview = preview(
+            header,
+            listOf("1", "Nguyễn Văn An", "at180101", "AT18A"),
+            listOf("2", "Trần Thị Bình", "AT180101", "AT18A")
+        )
+
+        assertEquals(ImportRowStatus.NEW, preview.rows[0].status)
+        assertEquals(ImportRowStatus.INVALID, preview.rows[1].status)
+        assertTrue(preview.rows[1].note.contains("Trùng mã sinh viên với dòng 2"))
+    }
+
+    @Test
+    fun preview_matchesAnExistingAccountByCodeIgnoringCase() {
+        val lower = preview(
+            header, listOf("1", "Nguyễn Văn An", "at180101", "AT18A"),
+            existing = ExistingAccounts(studentIdsByCode = mapOf("AT180101" to "7"))
+        )
+        val upperFromLowerKeys = preview(
+            header, listOf("1", "Nguyễn Văn An", "AT180101", "AT18A"),
+            existing = ExistingAccounts(studentIdsByCode = mapOf("at180101" to "7"))
+        )
+
+        assertEquals(ImportRowStatus.EXISTING, lower.rows[0].status)
+        assertEquals("7", lower.rows[0].existingId)
+        assertEquals(ImportRowStatus.EXISTING, upperFromLowerKeys.rows[0].status)
+    }
+
     // --- Reading the columns ---
 
     @Test
@@ -66,7 +105,8 @@ class StudentImportTest {
         val entry = preview.rows.single().entry
         assertEquals(ImportRowStatus.NEW, preview.rows.single().status)
         assertEquals("cuonglv", entry.username)
-        assertEquals("Cuong@2026", entry.password)
+        // Cột mật khẩu trong file bị bỏ qua: mật khẩu tạm do server sinh
+        assertEquals("", entry.password)
         assertEquals(
             Student(
                 name = "Lê Văn Cường",
@@ -180,8 +220,8 @@ class StudentImportTest {
     fun preview_sameUserNameTwiceInTheFile_keepsTheFirstRow() {
         val preview = preview(
             listOf("Họ và tên", "Mã sinh viên", "Lớp", "Tên đăng nhập"),
-            listOf("Nguyễn Văn An", "AT180101", "AT18A", "an"),
-            listOf("Trần Văn An", "AT180102", "AT18A", "AN")
+            listOf("Nguyễn Văn An", "AT180101", "AT18A", "annv"),
+            listOf("Trần Văn An", "AT180102", "AT18A", "ANNV")
         )
 
         assertEquals(listOf(ImportRowStatus.NEW, ImportRowStatus.INVALID), preview.rows.map { it.status })
@@ -191,14 +231,14 @@ class StudentImportTest {
     @Test
     fun preview_badEmailDateOrAccount_isInvalid() {
         val preview = preview(
-            listOf("Họ và tên", "Mã sinh viên", "Lớp", "Email", "Ngày sinh", "Tên đăng nhập", "Mật khẩu"),
+            listOf("Họ và tên", "Mã sinh viên", "Lớp", "Email", "Ngày sinh", "Tên đăng nhập", "Số điện thoại"),
             listOf("A", "SV1", "K18", "khong-phai-email", "", "", ""),
             listOf("B", "SV2", "K18", "", "31/02/2004", "", ""),
             listOf("C", "SV3", "K18", "", "năm 2004", "", ""),
             listOf("D", "SV4", "K18", "", "", "nguyen d", ""),
-            listOf("E", "SV5", "K18", "", "", "", "mat khau"),
-            // A password the file sets has to follow the same rules as one a user chooses
-            listOf("F", "SV6", "K18", "", "", "", "sv6")
+            // Luật của server: ngày sinh sau 1900 và trong quá khứ, điện thoại 9-15 chữ số, tên đăng nhập 3-50 ký tự
+            listOf("E", "SV5", "K18", "", "01/01/1850", "", ""),
+            listOf("F", "SV6", "K18", "", "", "", "12ab")
         )
 
         assertTrue(preview.rows.all { it.status == ImportRowStatus.INVALID })
@@ -208,8 +248,8 @@ class StudentImportTest {
                 StudentImport.INVALID_BIRTH_DATE,
                 StudentImport.INVALID_BIRTH_DATE,
                 StudentImport.USERNAME_HAS_WHITESPACE,
-                PasswordRules.HAS_WHITESPACE,
-                PasswordRules.TOO_SHORT
+                StudentImport.INVALID_BIRTH_DATE,
+                StudentImport.INVALID_PHONE
             ),
             preview.rows.map { it.note }
         )
@@ -339,7 +379,7 @@ class StudentImportTest {
         assertEquals(listOf("Họ và tên", "Mã sinh viên", "Lớp"), headers.take(3))
         assertEquals("a width for every column", headers.size, sheets[0].columnWidths.size)
         // Filling in the template and importing it back must work: every header has to be recognised
-        val filled = listOf(headers, headers.map { "x" }.toMutableList().apply { this[5] = ""; this[6] = "" })
+        val filled = listOf(headers, headers.map { "x" }.toMutableList().apply { this[1] = "SV001"; this[4] = ""; this[5] = ""; this[6] = "" })
         assertEquals(ImportRowStatus.NEW, StudentImport.preview(filled).rows.single().status)
     }
 }

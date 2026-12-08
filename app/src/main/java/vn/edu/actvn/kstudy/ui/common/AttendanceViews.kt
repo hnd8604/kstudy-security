@@ -5,10 +5,12 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import vn.edu.actvn.kstudy.R
 import vn.edu.actvn.kstudy.data.model.AttendanceStatus
+import vn.edu.actvn.kstudy.data.model.LeaveAttachment
 import vn.edu.actvn.kstudy.data.model.LeaveRequest
 import vn.edu.actvn.kstudy.data.model.LeaveStatus
 import vn.edu.actvn.kstudy.util.RiskLevel
@@ -59,6 +61,7 @@ object AttendanceViews {
         container: ViewGroup,
         request: LeaveRequest,
         forTeacher: Boolean,
+        onOpenAttachment: ((LeaveAttachment) -> Unit)? = null,
         onDecide: ((Boolean) -> Unit)? = null
     ) {
         val context = container.context
@@ -71,7 +74,27 @@ object AttendanceViews {
             item.findViewById<TextView>(R.id.tvLeaveTitle).text = "Ngày ${request.date}"
             tvDate.visibility = View.GONE
         }
-        item.findViewById<TextView>(R.id.tvLeaveReason).text = "Lý do: ${request.reason}"
+        // Ghi chú của giáo viên khi duyệt/từ chối và tên tệp minh chứng (server giữ tệp) hiện cùng lý do
+        val extra = buildString {
+            if (request.reviewNote.isNotBlank()) append("\nGhi chú của giáo viên: ${request.reviewNote}")
+        }
+        item.findViewById<TextView>(R.id.tvLeaveReason).text = "Lý do: ${request.reason}$extra"
+
+        // Minh chứng: mỗi tệp một nút, bấm thì tải về (server ghi audit) rồi mở bằng app xem tệp
+        if (onOpenAttachment != null && request.attachments.isNotEmpty()) {
+            val layoutAttachments = item.findViewById<LinearLayout>(R.id.layoutLeaveAttachments)
+            layoutAttachments.visibility = View.VISIBLE
+            request.attachments.forEachIndexed { index, attachment ->
+                val button = LayoutInflater.from(context)
+                    .inflate(R.layout.item_attachment_button, layoutAttachments, false) as TextView
+                button.text = "Xem minh chứng ${index + 1} (${attachment.fileName})"
+                button.setOnClickListener { onOpenAttachment(attachment) }
+                layoutAttachments.addView(button)
+            }
+        } else if (request.attachments.isNotEmpty()) {
+            val names = request.attachmentNames.joinToString(", ")
+            item.findViewById<TextView>(R.id.tvLeaveReason).append("\nMinh chứng: $names")
+        }
 
         val (textColor, tagColor) = when (request.status) {
             LeaveStatus.APPROVED -> R.color.present to R.color.present_bg

@@ -65,6 +65,8 @@ class AiAssistantFragment : Fragment() {
         val layoutSuggestions = view.findViewById<LinearLayout>(R.id.layoutAiSuggestions)
         val etMessage = view.findViewById<EditText>(R.id.etAiMessage)
         val btnSend = view.findViewById<View>(R.id.btnSendAi)
+        // Server từ chối câu hỏi dài hơn 1000 ký tự: chặn ngay ở ô nhập
+        etMessage.filters = arrayOf(android.text.InputFilter.LengthFilter(vn.edu.actvn.kstudy.data.ai.AiLimits.MAX_MESSAGE))
 
         btnBack.visibility = if (showBackButton) View.VISIBLE else View.GONE
         btnBack.setOnClickListener {

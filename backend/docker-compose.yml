@@ -1,0 +1,125 @@
+# Chạy toàn bộ hệ thống: docker compose up -d --build
+# Trước đó: ./scripts/gen-secrets.sh (tạo .env) và ./scripts/gen-certs.sh <IP-LAN-của-máy> (tạo backend/certs/server.crt + server.key).
+#
+# Kiến trúc: KHÔNG có Nginx/proxy. Spring Boot (Tomcat nhúng) tự chạy HTTPS (TLS 1.2/1.3) trên cổng 8443 và là thứ DUY NHẤT được publish.
+# Không có cổng HTTP thường nào mở ra ngoài, không có chuyển hướng HTTP -> HTTPS (client phải gọi thẳng https://). IP client là IP của kết nối TCP.
+# Mạng Docker để mặc định: không còn IP tĩnh/subnet cố định vì không còn "proxy tin cậy" nào cần nhận diện.
+services:
+  db:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_DB: kstudy
+      # Role chủ sở hữu (superuser của image): chạy migration Flyway, KHÔNG dùng cho ứng dụng lúc chạy
+      POSTGRES_USER: ${DB_USER:-kstudy}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Chưa có DB_PASSWORD, hãy chạy ./scripts/gen-secrets.sh}
+      # Role ứng dụng (không phải superuser): docker/db-init/01-app-role.sh tạo lúc khởi tạo database lần đầu
+      DB_APP_USER: ${DB_APP_USER:-kstudy_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?Chưa có DB_APP_PASSWORD, hãy chạy ./scripts/gen-secrets.sh}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/db-init:/docker-entrypoint-initdb.d:ro
+    networks: [kstudy]
+    restart: unless-stopped
+    # Chỉ mở cho chính máy này (để chạy ./gradlew bootRun khi phát triển), không mở ra mạng LAN
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d kstudy"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    # U6: KHÔNG dùng env_file. Với env_file, mọi dòng trong .env đều thành biến môi trường của container, nên ai sửa được .env có thể thêm
+    # SPRING_PROFILES_ACTIVE=dev, APP_TLS_REQUIRED=false, MANAGEMENT_* ... mà không đụng tới compose. Giờ chỉ những biến liệt kê dưới đây mới vào container.
+    # Compose vẫn đọc .env (cạnh tệp này) để NỘI SUY ${...}; biến bắt buộc dùng ${VAR:?thông báo}: thiếu thì `docker compose` dừng ngay và in thông báo.
+    # Muốn chỉnh thêm một tham số ứng dụng (ví dụ APP_STORAGE_MAX_CONCURRENT_DOWNLOADS): thêm dòng tương ứng vào đây, không chỉ vào .env.
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/kstudy
+      DB_USER: ${DB_USER:-kstudy}
+      DB_PASSWORD: ${DB_PASSWORD:?Chưa có DB_PASSWORD, hãy chạy ./scripts/gen-secrets.sh}
+      DB_APP_USER: ${DB_APP_USER:-kstudy_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?Chưa có DB_APP_PASSWORD, hãy chạy ./scripts/gen-secrets.sh}
+      APP_JWT_SECRET: ${APP_JWT_SECRET:?Chưa có APP_JWT_SECRET, hãy chạy ./scripts/gen-secrets.sh}
+      APP_AES_KEY: ${APP_AES_KEY:?Chưa có APP_AES_KEY, hãy chạy ./scripts/gen-secrets.sh}
+      APP_HMAC_KEY: ${APP_HMAC_KEY:?Chưa có APP_HMAC_KEY, hãy chạy ./scripts/gen-secrets.sh}
+      APP_QR_SECRET: ${APP_QR_SECRET:?Chưa có APP_QR_SECRET, hãy chạy ./scripts/gen-secrets.sh}
+      APP_ALLOW_SELF_REGISTER: ${APP_ALLOW_SELF_REGISTER:-false}
+      APP_REJECT_DEVELOPER_OPTIONS: ${APP_REJECT_DEVELOPER_OPTIONS:-false}
+      APP_TEMP_PASSWORD_TTL: ${APP_TEMP_PASSWORD_TTL:-72h}
+      # Trợ lý AI (proxy Gemini): rỗng = tắt (503 AI_DISABLED). Khóa không nằm trong APK, chỉ ở máy chủ.
+      APP_GEMINI_API_KEY: ${APP_GEMINI_API_KEY:-}
+      APP_GEMINI_MODEL: ${APP_GEMINI_MODEL:-}
+      APP_SEED_ENABLED: ${APP_SEED_ENABLED:-false}
+      # Rỗng khi tắt seed là được; bật seed mà mật khẩu yếu/rỗng thì DataSeeder từ chối khởi động
+      APP_SEED_PASSWORD: ${APP_SEED_PASSWORD:-}
+      # Dải NAT tin cậy (Wi-Fi trường: nhiều sinh viên sau một IP), phân tách bằng dấu phẩy; rỗng = không dải nào
+      APP_RATE_LIMIT_TRUSTED_NAT_CIDRS: ${APP_RATE_LIMIT_TRUSTED_NAT_CIDRS:-}
+      # TLS LUÔN BẬT trong compose. Thiếu chứng chỉ/khóa thì tiến trình thoát ngay với thông báo tiếng Việt (TlsFailFastListener), KHÔNG bao giờ lặng lẽ chạy HTTP.
+      SPRING_PROFILES_ACTIVE: tls
+      APP_TLS_REQUIRED: "true"
+      KSTUDY_TLS_CERT: /run/kstudy/tls/server.crt
+      KSTUDY_TLS_KEY: /run/kstudy/tls/server.key
+      # Cổng trong container cố định 8443 (cổng công khai trên máy chủ đặt ở mục ports, biến KSTUDY_HTTPS_PORT trong .env chỉ dùng cho mục đó)
+      KSTUDY_HTTPS_PORT: "8443"
+      KSTUDY_MANAGEMENT_PORT: "8081"
+      # Cổng quản trị (T11): cố định trong tệp compose, nên .env không thể cho nó nghe 0.0.0.0 hay bật thêm endpoint (env, heapdump...).
+      MANAGEMENT_SERVER_ADDRESS: 127.0.0.1
+      MANAGEMENT_SERVER_PORT: "8081"
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health
+    volumes:
+      - uploads:/var/kstudy/uploads
+      # Chỉ mount ĐÚNG HAI tệp, chỉ đọc. KHÔNG mount cả thư mục certs/ và ca.key không nằm trong dự án (S5: trước đây Nginx đọc được ca.key).
+      # create_host_path: false: thiếu tệp thì docker compose BÁO LỖI ngay (mặc định Docker sẽ tự tạo một THƯ MỤC rỗng tại đường dẫn đó rồi
+      # chạy tiếp). Quyền đọc khóa riêng: container chạy UID 10001 (ghim trong Dockerfile); gen-certs.sh cấp ACL đọc cho đúng UID đó, tệp vẫn
+      # 0600 với mọi user khác trên máy chủ. Không dùng "secrets:" của compose vì ở chế độ không phải Swarm nó bỏ qua uid/gid/mode (chỉ bind mount
+      # nguyên quyền của tệp gốc), tức không giải quyết được vấn đề quyền đọc mà còn che bằng một cái tên dễ hiểu lầm.
+      - type: bind
+        source: ./certs/server.crt
+        target: /run/kstudy/tls/server.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./certs/server.key
+        target: /run/kstudy/tls/server.key
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [kstudy]
+    depends_on:
+      db:
+        condition: service_healthy
+    # Cổng HTTPS: thứ DUY NHẤT publish ra ngoài. Cổng quản trị 8081 (health) chỉ nghe loopback TRONG container và không có dòng nào ở đây.
+    # Ràng buộc IPv4 (0.0.0.0) có chủ ý: mạng Docker này không bật IPv6, nên nếu publish cả [::] thì mọi client IPv6 bị docker-proxy gộp thành MỘT
+    # IP (địa chỉ gateway của mạng) và dùng chung một bộ đếm rate limit (R9). Muốn chỉ nghe loopback (không mở ra LAN): KSTUDY_BIND_ADDRESS=127.0.0.1.
+    ports:
+      - "${KSTUDY_BIND_ADDRESS:-0.0.0.0}:${KSTUDY_HTTPS_PORT:-8443}:8443"
+    # NGÂN SÁCH RAM (R3), phép tính đầy đủ ở Dockerfile: JVM tối đa ~858 MB (heap 45% = 460, metaspace 128, code cache 64, direct 64, stack 75, GC 46, bộ đệm TLS 21)
+    # + tmpfs /tmp 48 MB = ~906 MB < 1024 MB. tmpfs tính vào RAM của container, nên heap + tmpfs + non-heap phải cùng nằm dưới mem_limit.
+    mem_limit: 1g
+    # Bỏ mọi capability Linux và cấm tiến trình tự nâng quyền. KHÔNG thêm cap nào: cổng 8443 > 1024 nên không cần NET_BIND_SERVICE (S5)
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Hệ thống file gốc chỉ đọc; chỉ /tmp (RAM) và volume uploads ghi được. Tệp tạm của multipart (bản rõ của minh chứng
+    # trong lúc upload) nằm trong /tmp nên chỉ ở RAM, không bao giờ xuống đĩa. 48 MB = 2 lượt upload đồng thời (max-concurrent-uploads) x 17 MB + dư.
+    read_only: true
+    tmpfs:
+      - /tmp:size=48m,mode=1777
+    # Healthcheck gọi cổng quản trị (HTTP thường, loopback trong container, busybox wget không gọi được HTTPS tự ký). start_period dài vì Flyway + khởi động Spring.
+    # Cùng với -XX:+ExitOnOutOfMemoryError (Dockerfile) và restart: unless-stopped: API chết/treo thì được khởi động lại.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+networks:
+  kstudy:
+
+volumes:
+  db-data:
+  uploads:

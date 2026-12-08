@@ -1,112 +1,51 @@
 package vn.edu.actvn.kstudy.data.repository
 
-import android.util.Log
-import com.google.android.gms.tasks.Tasks
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.ListenerRegistration
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import vn.edu.actvn.kstudy.data.model.AppNotification
+import vn.edu.actvn.kstudy.data.remote.Api
+import vn.edu.actvn.kstudy.data.remote.ApiNotificationPage
 
-// Where notifications are prepared and sent. Not the scope of a ViewModel: the screen that
-// causes a notification often closes itself a moment later (the QR code screen does, right after
-// closing a session), and cancelling its ViewModel would stop the notification on its way.
-val notificationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+// Những thông báo mới lấy về và số chưa đọc của người dùng
+class NotificationBatch(val items: List<AppNotification>, val unread: Int)
 
-// Notifications live in the `notifications` collection, one document for each recipient. The
-// phone of the sender writes them; the phone of the recipient listens for them.
+// Thông báo do SERVER tạo cho từng người nhận; app chỉ đọc (GET), đánh dấu đã đọc (POST read) và xóa (DELETE)
+// thông báo của chính mình. App không còn tạo thông báo cho người khác.
 class NotificationRepository {
-    private val firestore = FirebaseFirestore.getInstance()
 
-    private suspend fun <T> await(task: com.google.android.gms.tasks.Task<T>): T = withContext(Dispatchers.IO) {
-        Tasks.await(task)
+    // Không có afterId: tối đa `limit` thông báo mới nhất, mới trước.
+    // Có afterId: chỉ những thông báo có id > afterId, cũ trước (để chạy nền hỏi định kỳ).
+    suspend fun fetch(afterId: Long? = null, limit: Int = DEFAULT_LIMIT): NotificationBatch {
+        val query = buildString {
+            append("notifications?limit=").append(limit.coerceIn(1, MAX_LIMIT))
+            if (afterId != null) append("&afterId=").append(afterId)
+        }
+        val page = ApiNotificationPage.from(JSONObject(Api.client().get(query)))
+        return NotificationBatch(page.items.map { it.toAppNotification() }, page.unread)
     }
 
-    // A notification is a courtesy on top of what the user just did (opening a session, deciding
-    // a leave request): when it cannot be sent, that action must not fail with it.
-    suspend fun sendQuietly(notifications: List<AppNotification>, withdrawIds: List<String> = emptyList()) {
-        try {
-            val collection = firestore.collection(COLLECTION)
-            for (chunk in notifications.chunked(BATCH_LIMIT)) {
-                val batch = firestore.batch()
-                for (notification in chunk) {
-                    // With an id of its own a notification replaces the one sent before under that id
-                    val document = if (notification.id.isEmpty()) collection.document() else collection.document(notification.id)
-                    batch.set(document, notification.toFields())
-                }
-                await(batch.commit())
-            }
-            for (chunk in withdrawIds.chunked(BATCH_LIMIT)) {
-                val batch = firestore.batch()
-                chunk.forEach { batch.delete(collection.document(it)) }
-                await(batch.commit())
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not send ${notifications.size} notification(s)", e)
+    // Id không phải của mình server bỏ qua lặng lẽ; tối đa 200 id mỗi lần nên tách lô
+    suspend fun markRead(ids: List<String>) {
+        for (chunk in ids.map { apiId(it) }.chunked(READ_BATCH)) {
+            Api.client().post("notifications/read", JSONObject().put("ids", JSONArray(chunk)))
         }
     }
 
-    // Calls back on the main thread with every notification of the user: once straight away
-    // and again whenever one is added, read or removed. The result is not sorted: ordering in
-    // the query would need a composite index to be created in the Firebase console first.
-    fun listen(userId: String, onChange: (List<AppNotification>) -> Unit): ListenerRegistration =
-        firestore.collection(COLLECTION)
-            .whereEqualTo("userId", userId)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) {
-                    Log.w(TAG, "Listening for notifications failed", error)
-                    return@addSnapshotListener
-                }
-                onChange(snapshot.documents.map { it.toNotification() })
-            }
-
-    // These two are not awaited: the listener shows the result as soon as it is written
-    fun markRead(ids: List<String>) {
-        for (chunk in ids.chunked(BATCH_LIMIT)) {
-            val batch = firestore.batch()
-            chunk.forEach { batch.update(firestore.collection(COLLECTION).document(it), "read", true) }
-            batch.commit().addOnFailureListener { Log.w(TAG, "Could not mark notifications as read", it) }
-        }
+    suspend fun markAllRead() {
+        Api.client().post("notifications/read", JSONObject().put("all", true))
     }
 
-    fun delete(ids: List<String>) {
-        for (chunk in ids.chunked(BATCH_LIMIT)) {
-            val batch = firestore.batch()
-            chunk.forEach { batch.delete(firestore.collection(COLLECTION).document(it)) }
-            batch.commit().addOnFailureListener { Log.w(TAG, "Could not delete notifications", it) }
-        }
+    suspend fun delete(id: String) {
+        Api.client().delete("notifications/${apiId(id)}")
     }
 
-    private fun AppNotification.toFields(): Map<String, Any> = mapOf(
-        "userId" to userId,
-        "type" to type,
-        "title" to title,
-        "body" to body,
-        "createdAt" to createdAt,
-        "read" to read
-    )
+    suspend fun deleteAll() {
+        Api.client().delete("notifications")
+    }
 
-    private fun DocumentSnapshot.toNotification() = AppNotification(
-        id = id,
-        userId = getString("userId") ?: "",
-        type = getString("type") ?: "",
-        title = getString("title") ?: "",
-        body = getString("body") ?: "",
-        createdAt = getLong("createdAt") ?: 0L,
-        read = getBoolean("read") ?: false
-    )
-
-    private companion object {
-        const val COLLECTION = "notifications"
-        const val TAG = "Kstudy"
-
-        // A Firestore batch takes at most 500 writes
-        const val BATCH_LIMIT = 400
+    companion object {
+        const val DEFAULT_LIMIT = 50
+        const val MAX_LIMIT = 100
+        private const val READ_BATCH = 200
     }
 }

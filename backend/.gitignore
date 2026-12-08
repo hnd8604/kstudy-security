@@ -1,0 +1,52 @@
+HELP.md
+.gradle
+build/
+!gradle/wrapper/gradle-wrapper.jar
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+bin/
+!**/src/main/**/bin/
+!**/src/test/**/bin/
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+out/
+!**/src/main/**/out/
+!**/src/test/**/out/
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+
+### VS Code ###
+.vscode/
+
+### Kotlin ###
+.kotlin
+
+### Bí mật & chứng chỉ: KHÔNG commit ###
+.env
+# Chứng chỉ + khóa riêng của server do scripts/gen-certs.sh tạo trong backend/certs/. ca.key KHÔNG nằm trong dự án (mặc định ~/.kstudy-ca).
+certs/
+*.key
+*.crt
+*.pem
+*.srl
+
+### File minh chứng người dùng tải lên: KHÔNG commit ###
+data/

@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Excel reports exported by teachers, shared through FileProvider -->
+    <!-- Báo cáo Excel giáo viên xuất, chia sẻ qua FileProvider -->
     <cache-path
         name="reports"
         path="reports/" />
+    <!-- Danh sách tài khoản kèm mật khẩu tạm sau khi import: chỉ tồn tại lúc admin chia sẻ, bị xóa khi đóng hộp thoại -->
+    <cache-path
+        name="credentials"
+        path="credentials/" />
+    <!-- Minh chứng đơn nghỉ tải về để xem: bị xóa khi rời màn xem và khi đăng xuất -->
+    <cache-path
+        name="attachments"
+        path="attachments/" />
 </paths>

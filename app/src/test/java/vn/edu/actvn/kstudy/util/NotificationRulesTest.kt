@@ -1,18 +1,11 @@
 package vn.edu.actvn.kstudy.util
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vn.edu.actvn.kstudy.data.model.AppNotification
-import vn.edu.actvn.kstudy.data.model.AttendanceStatus.ABSENT
-import vn.edu.actvn.kstudy.data.model.AttendanceStatus.EXCUSED
-import vn.edu.actvn.kstudy.data.model.AttendanceStatus.PRESENT
 import vn.edu.actvn.kstudy.data.model.CourseClass
-import vn.edu.actvn.kstudy.data.model.LeaveRequest
-import vn.edu.actvn.kstudy.data.model.NotificationType
-import vn.edu.actvn.kstudy.testutil.TestData
 import java.util.Calendar
 
 class NotificationRulesTest {
@@ -25,170 +18,6 @@ class NotificationRulesTest {
             clear()
             set(year, month, dayOfMonth, hour, minute)
         }
-
-    // --- A session is opened ---
-
-    @Test
-    fun sessionOpened_tellsEveryStudentOfTheClass() {
-        val sent = NotificationRules.sessionOpened(maths, "sess1", listOf("s1", "s2", "s1"), now)
-
-        assertEquals("a student listed twice is told once", listOf("s1", "s2"), sent.map { it.userId })
-        val first = sent[0]
-        assertEquals(NotificationType.SESSION_OPENED, first.type)
-        assertEquals("Đang điểm danh • Toán cao cấp A1", first.title)
-        assertTrue(first.body.contains("Quét QR"))
-        assertEquals(now, first.createdAt)
-        assertFalse(first.read)
-    }
-
-    @Test
-    fun sessionOpened_openingTheSameSessionAgain_replacesInsteadOfAdding() {
-        val first = NotificationRules.sessionOpened(maths, "sess1", listOf("s1"), now)
-        val again = NotificationRules.sessionOpened(maths, "sess1", listOf("s1"), now + 60_000)
-        val otherSession = NotificationRules.sessionOpened(maths, "sess2", listOf("s1"), now)
-
-        assertEquals(first.single().id, again.single().id)
-        assertTrue(first.single().id != otherSession.single().id)
-    }
-
-    // --- A session is closed ---
-
-    // In the sample class the last closed session is d5 (29/09/2026), where everybody was present,
-    // and d3 (15/09/2026), where only s2 was absent
-    private val report = AttendanceAnalyzer.analyzeClass(TestData.sampleClass())
-
-    @Test
-    fun sessionClosed_tellsOnlyTheStudentsLeftAbsent() {
-        val notices = NotificationRules.sessionClosed(report, "d3", now)
-
-        val sent = notices.send.single()
-        assertEquals("s2", sent.userId)
-        assertEquals(NotificationType.ABSENCE, sent.type)
-        assertEquals(NotificationRules.absenceId("d3", "s2"), sent.id)
-        assertTrue(sent.body.startsWith("Bạn bị ghi vắng buổi 15/09/2026. Điểm chuyên cần còn 9/10."))
-    }
-
-    @Test
-    fun sessionClosed_titleAndWarningFollowTheRiskOfTheStudent() {
-        // d1: s3 absent; over the five sessions s3 missed 2 (40%, at risk of the exam ban)
-        val danger = NotificationRules.sessionClosed(report, "d1", now).send.single { it.userId == "s3" }
-        assertEquals("Nguy cơ cấm thi • Toán cao cấp A1", danger.title)
-        assertTrue(danger.body.contains("Điểm chuyên cần còn 8/10."))
-        assertTrue(danger.body.contains("vượt ngưỡng 20% cho phép"))
-
-        // s2 missed 1 of 5 (20%): a warning, not yet the ban
-        val warning = NotificationRules.sessionClosed(report, "d3", now).send.single()
-        assertEquals("Cảnh báo chuyên cần • Toán cao cấp A1", warning.title)
-        assertTrue(warning.body.contains("Vắng quá 20% số buổi"))
-    }
-
-    @Test
-    fun sessionClosed_firstAbsenceOfMany_isAPlainNoticeWithTheScore() {
-        // One absence in twelve sessions is under the 10% that starts the warnings
-        val base = TestData.sampleClass()
-        val sessions = (1..12).map { TestData.session("x$it", "%02d/09/2026 07:30".format(it)) }
-        val records = sessions.mapIndexed { index, session ->
-            TestData.record(session.id, "s1", if (index == 11) ABSENT else PRESENT)
-        }
-        val data = base.copy(sessions = sessions, records = records)
-
-        val sent = NotificationRules.sessionClosed(AttendanceAnalyzer.analyzeClass(data), "x12", now).send.single()
-
-        assertEquals("Vắng buổi học • Toán cao cấp A1", sent.title)
-        assertEquals("Bạn bị ghi vắng buổi 12/09/2026. Điểm chuyên cần còn 9/10.", sent.body)
-    }
-
-    @Test
-    fun sessionClosed_usesThePenaltyOfTheClass() {
-        val base = TestData.sampleClass()
-        val strict = AttendanceAnalyzer.analyzeClass(base.copy(courseClass = base.courseClass.copy(absencePenalty = 2.5)))
-
-        val sent = NotificationRules.sessionClosed(strict, "d3", now).send.single()
-
-        assertTrue(sent.body.contains("Điểm chuyên cần còn 7,5/10."))
-    }
-
-    @Test
-    fun sessionClosed_excusedAbsence_isNotReported() {
-        val base = TestData.sampleClass()
-        val data = base.copy(
-            records = base.records.map {
-                if (it.sessionId == "d3" && it.studentId == "s2") it.copy(status = EXCUSED) else it
-            }
-        )
-
-        val notices = NotificationRules.sessionClosed(AttendanceAnalyzer.analyzeClass(data), "d3", now)
-
-        assertTrue(notices.send.isEmpty())
-    }
-
-    @Test
-    fun sessionClosed_withdrawsTheNoticeOfStudentsWhoAreNoLongerAbsent() {
-        // A session reopened for a late student and closed again: that student's old notice must go
-        val notices = NotificationRules.sessionClosed(report, "d3", now)
-
-        assertEquals(
-            setOf(NotificationRules.absenceId("d3", "s1"), NotificationRules.absenceId("d3", "s3")),
-            notices.withdrawIds.toSet()
-        )
-        assertFalse(notices.withdrawIds.contains(notices.send.single().id))
-    }
-
-    @Test
-    fun sessionClosed_sessionThatIsStillOpenOrUnknown_sendsNothing() {
-        for (sessionId in listOf("open", "missing")) {
-            val notices = NotificationRules.sessionClosed(report, sessionId, now)
-            assertTrue(notices.send.isEmpty())
-            assertTrue(notices.withdrawIds.isEmpty())
-        }
-    }
-
-    // --- Leave requests ---
-
-    private val request = LeaveRequest(
-        id = "r1", classId = "c1", studentId = "s1", studentName = "Học sinh 1", studentCode = "SV001",
-        date = "20/10/2026", reason = "Em bị sốt"
-    )
-
-    @Test
-    fun leaveSubmitted_goesToTheTeacherOfTheClass() {
-        val sent = NotificationRules.leaveSubmitted(request, maths, now)!!
-
-        assertEquals("t1", sent.userId)
-        assertEquals(NotificationType.LEAVE_SUBMITTED, sent.type)
-        assertEquals("Đơn xin nghỉ mới • Toán cao cấp A1", sent.title)
-        assertEquals("Học sinh 1 (SV001) xin nghỉ ngày 20/10/2026. Lý do: Em bị sốt", sent.body)
-        assertEquals("every request is a notification of its own", "", sent.id)
-    }
-
-    @Test
-    fun leaveSubmitted_classWithoutATeacher_hasNobodyToTell() {
-        assertNull(NotificationRules.leaveSubmitted(request, maths.copy(teacherId = ""), now))
-    }
-
-    @Test
-    fun leaveDecided_tellsTheStudentTheOutcome() {
-        val approved = NotificationRules.leaveDecided(request, "Toán cao cấp A1", approved = true, now = now)
-        val rejected = NotificationRules.leaveDecided(request, "Toán cao cấp A1", approved = false, now = now)
-
-        assertEquals("s1", approved.userId)
-        assertEquals(NotificationType.LEAVE_DECIDED, approved.type)
-        assertEquals("Đơn xin nghỉ đã được duyệt • Toán cao cấp A1", approved.title)
-        assertTrue(approved.body.contains("ngày 20/10/2026"))
-        assertTrue(approved.body.contains("vắng có phép"))
-
-        assertEquals("Đơn xin nghỉ bị từ chối • Toán cao cấp A1", rejected.title)
-        assertTrue(rejected.body.contains("vắng không phép"))
-        assertEquals(NotificationRules.decidedId("r1"), rejected.id)
-    }
-
-    @Test
-    fun leaveDecided_withoutAClassName_stillReads() {
-        assertEquals(
-            "Đơn xin nghỉ đã được duyệt",
-            NotificationRules.leaveDecided(request, "", approved = true, now = now).title
-        )
-    }
 
     // --- Class reminders ---
 
@@ -257,97 +86,66 @@ class NotificationRulesTest {
 
     // --- The inbox and what the phone announces ---
 
-    private fun notification(id: String, createdAt: Long, read: Boolean = false) =
-        AppNotification(id = id, userId = "s1", title = id, createdAt = createdAt, read = read)
+    private fun notification(id: String, createdAt: Long = 0L, read: Boolean = false) =
+        AppNotification(id = id, title = id, createdAt = createdAt, read = read)
 
     @Test
     fun newestFirst_ordersTheInbox() {
-        val list = listOf(notification("a", 10), notification("c", 30), notification("b", 20))
+        val list = listOf(notification("1", 10), notification("3", 30), notification("2", 20))
 
-        assertEquals(listOf("c", "b", "a"), NotificationRules.newestFirst(list).map { it.id })
+        assertEquals(listOf("3", "2", "1"), NotificationRules.newestFirst(list).map { it.id })
+    }
+
+    // --- Những gì máy báo ra (id của server tăng dần theo thời gian) ---
+
+    @Test
+    fun planAnnouncements_firstTime_announcesEveryUnreadOldestFirstAndRemembersTheNewestId() {
+        val list = listOf(notification("12"), notification("10"), notification("11", read = true))
+
+        val plan = NotificationRules.planAnnouncements(list, lastId = null, canNotify = true)
+
+        assertEquals(listOf("10", "12"), plan.post.map { it.id })
+        assertEquals(12L, plan.newLastId)
     }
 
     @Test
-    fun toAnnounce_isWhatIsUnreadAndNotAnnouncedBefore_oldestFirst() {
-        val list = listOf(
-            notification("new2", 40),
-            notification("seen", 30),
-            notification("read", 20, read = true),
-            notification("new1", 10)
-        )
+    fun planAnnouncements_afterwards_onlyIdsAboveTheLastOnesAreNew() {
+        val list = listOf(notification("9"), notification("10"), notification("11"), notification("12"))
 
-        val fresh = NotificationRules.toAnnounce(list, announcedIds = setOf("seen"))
+        val plan = NotificationRules.planAnnouncements(list, lastId = 10L, canNotify = true)
 
-        assertEquals(listOf("new1", "new2"), fresh.map { it.id })
+        assertEquals(listOf("11", "12"), plan.post.map { it.id })
+        assertEquals(12L, plan.newLastId)
     }
 
     @Test
-    fun toAnnounce_nothingNew_announcesNothing() {
-        val list = listOf(notification("a", 10), notification("b", 20, read = true))
+    fun planAnnouncements_nothingNew_keepsTheLastId() {
+        val plan = NotificationRules.planAnnouncements(listOf(notification("5")), lastId = 7L, canNotify = true)
 
-        assertTrue(NotificationRules.toAnnounce(list, setOf("a", "b")).isEmpty())
-        assertTrue(NotificationRules.toAnnounce(emptyList(), emptySet()).isEmpty())
-    }
-
-    // --- Keeping the status bar in line with the notifications ---
-
-    @Test
-    fun planAnnouncements_postsWhatIsNewAndRemembersEverythingThatExists() {
-        val list = listOf(notification("new", 20), notification("seen", 10), notification("read", 5, read = true))
-
-        val plan = NotificationRules.planAnnouncements(list, announcedIds = setOf("seen"), canNotify = true)
-
-        assertEquals(listOf("new"), plan.post.map { it.id })
-        assertEquals(setOf("new", "seen", "read"), plan.remember)
-        assertTrue(plan.withdraw.isEmpty())
+        assertTrue(plan.post.isEmpty())
+        assertEquals(7L, plan.newLastId)
+        assertNull(NotificationRules.planAnnouncements(emptyList(), lastId = null, canNotify = true).newLastId)
     }
 
     @Test
-    fun planAnnouncements_withoutPermission_keepsNewNotificationsForLater() {
-        // At the first sign-in the notifications arrive while Android is still asking the user
-        val list = listOf(notification("a", 10), notification("b", 20))
+    fun planAnnouncements_withoutPermission_doesNotMarkAnythingAsHandled() {
+        // Thông báo đến lúc Android còn đang hỏi quyền người dùng: sau này vẫn phải được hiện
+        val list = listOf(notification("1"), notification("2"))
 
-        val blocked = NotificationRules.planAnnouncements(list, announcedIds = emptySet(), canNotify = false)
+        val blocked = NotificationRules.planAnnouncements(list, lastId = null, canNotify = false)
         assertTrue(blocked.post.isEmpty())
-        assertTrue("nothing counts as shown", blocked.remember.isEmpty())
+        assertNull(blocked.newLastId)
 
-        // The user allows notifications: both still come up
-        val allowed = NotificationRules.planAnnouncements(list, blocked.remember, canNotify = true)
-        assertEquals(listOf("a", "b"), allowed.post.map { it.id })
+        val allowed = NotificationRules.planAnnouncements(list, blocked.newLastId, canNotify = true)
+        assertEquals(listOf("1", "2"), allowed.post.map { it.id })
     }
 
     @Test
-    fun planAnnouncements_withoutPermission_stillForgetsWhatNoLongerExists() {
-        val plan = NotificationRules.planAnnouncements(
-            listOf(notification("kept", 10)), announcedIds = setOf("kept", "deleted"), canNotify = false
-        )
-
-        assertEquals(setOf("kept"), plan.remember)
-        assertEquals(setOf("deleted"), plan.withdraw)
-    }
-
-    @Test
-    fun planAnnouncements_withdrawsWhatWasDeletedOrRead() {
-        // A session closed again after a late student scanned: that student's absence notice is
-        // deleted, and the warning must not stay in the status bar
-        val list = listOf(notification("unread", 30), notification("readInTheApp", 20, read = true))
-
-        val plan = NotificationRules.planAnnouncements(
-            list, announcedIds = setOf("unread", "readInTheApp", "withdrawnAbsence"), canNotify = true
-        )
-
-        assertEquals(setOf("readInTheApp", "withdrawnAbsence"), plan.withdraw)
-        assertTrue(plan.post.isEmpty())
-        assertFalse("the notification is gone for good", plan.remember.contains("withdrawnAbsence"))
-    }
-
-    @Test
-    fun planAnnouncements_neverAnnouncedId_isNotWithdrawn() {
-        val plan = NotificationRules.planAnnouncements(emptyList(), announcedIds = emptySet(), canNotify = true)
+    fun planAnnouncements_readInTheAppInTheMeantime_isNotAnnounced() {
+        val plan = NotificationRules.planAnnouncements(listOf(notification("3", read = true)), lastId = null, canNotify = true)
 
         assertTrue(plan.post.isEmpty())
-        assertTrue(plan.withdraw.isEmpty())
-        assertTrue(plan.remember.isEmpty())
+        assertEquals(3L, plan.newLastId)
     }
 
     // --- Weekly reminders ---

@@ -18,6 +18,7 @@ import vn.edu.actvn.kstudy.R
 import vn.edu.actvn.kstudy.data.model.Role
 import vn.edu.actvn.kstudy.data.model.User
 import vn.edu.actvn.kstudy.data.notification.NotificationCenter
+import vn.edu.actvn.kstudy.data.remote.ApiError
 import vn.edu.actvn.kstudy.data.repository.PasswordChange
 import vn.edu.actvn.kstudy.ui.admin.AdminMainActivity
 import vn.edu.actvn.kstudy.ui.common.ChangePasswordDialog
@@ -38,10 +39,11 @@ class LoginActivity : AppCompatActivity() {
         setContentView(R.layout.activity_login)
 
         viewModel = ViewModelProvider(this)[AuthViewModel::class.java]
-        viewModel.initializeMockData()
 
         // Nobody is signed in on this screen: stop listening for the account that was
         NotificationCenter.stop()
+        // Cũng là đường đăng xuất khi hết phiên: dọn mọi file xuất ra (báo cáo, danh sách tài khoản kèm mật khẩu tạm)
+        vn.edu.actvn.kstudy.ui.common.ReportSharer.clearAll(applicationContext)
 
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
 
@@ -95,13 +97,23 @@ class LoginActivity : AppCompatActivity() {
             if (result == PasswordChange.CHANGED) {
                 passwordDialog?.dismiss()
                 passwordDialog = null
-                Toast.makeText(this, "Đã lưu mật khẩu mới!", Toast.LENGTH_SHORT).show()
+                val notice = viewModel.deviceNotice
+                Toast.makeText(
+                    this,
+                    listOfNotNull("Đã lưu mật khẩu mới!", notice).joinToString(" "),
+                    if (notice != null) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                ).show()
                 viewModel.currentUser.value?.let { openMain(it) }
+            } else if (result == PasswordChange.TEMP_EXPIRED) {
+                // Đã đăng xuất cục bộ: đóng hộp thoại đổi mật khẩu và nói rõ lý do
+                passwordDialog?.dismiss()
+                passwordDialog = null
+                Toast.makeText(this, ApiError.TEMP_PASSWORD_EXPIRED_MESSAGE, Toast.LENGTH_LONG).show()
             } else {
                 passwordDialog?.setBusy(false)
                 Toast.makeText(
                     this,
-                    "Không lưu được mật khẩu. Vui lòng kiểm tra mạng và thử lại!",
+                    viewModel.passwordErrorMessage ?: "Không lưu được mật khẩu. Vui lòng kiểm tra mạng và thử lại!",
                     Toast.LENGTH_LONG
                 ).show()
             }

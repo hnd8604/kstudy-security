@@ -1,0 +1,53 @@
+# Cấu hình riêng cho test. Database do Testcontainers cung cấp (xem TestcontainersConfiguration).
+# Các khóa dưới đây CHỈ dùng cho test, không bao giờ dùng cho môi trường thật.
+DB_PASSWORD: unused-overridden-by-testcontainers
+DB_APP_PASSWORD: unused-overridden-by-testcontainers
+APP_JWT_SECRET: dGVzdC1qd3Qtc2VjcmV0LWtleS0zMi1ieXRlcy0hISE=
+APP_AES_KEY: dGVzdC1hZXMta2V5LWZvci1nY20tMzItYnl0ZXMtISE=
+APP_HMAC_KEY: dGVzdC1obWFjLWtleS1ibGluZC1pbmRleC0zMmJ5dGU=
+APP_QR_SECRET: dGVzdC1xci1zZWNyZXQta2V5LTMyLWJ5dGVzLWxvbmc=
+APP_ALLOW_SELF_REGISTER: "true"
+
+app:
+  jwt:
+    # V7: không đệm kiểm tra thu hồi token (mặc định thật 5 giây) để test thấy hiệu lực NGAY; cache được test riêng ở TokenRevocationCacheTest (thuần đơn vị)
+    revocation-cache-ttl: 0s
+  rate-limit:
+    auth-per-minute: 100000
+    check-in-per-minute: 100000
+    general-per-minute: 100000
+    login-per-username-per-minute: 100000
+    download-per-minute: 100000
+    refresh-per-minute: 100000
+    # Trần THEO NGƯỜI DÙNG (U4): nhiều test cho cùng một người dùng gọi rất nhiều request; giá trị thật được test ở NatSharedIpTest (đặt lại bằng @TestPropertySource)
+    user-auth-per-minute: 100000
+    user-check-in-per-minute: 100000
+    user-general-per-minute: 100000
+    user-download-per-minute: 100000
+    # V3: nhiều test cho cùng một IP (127.0.0.1) nhận hàng chục 401 trong cùng cửa sổ (đồng hồ test đứng yên); giá trị thật (60) được test ở UnauthorizedRateLimitTest (hạ xuống 5 bằng @TestPropertySource)
+    unauthorized-per-minute: 100000
+    # Bước 15: các test AI/import dùng cùng id người dùng (RESTART IDENTITY) và đồng hồ đứng yên nên bộ đếm dồn qua các test; giá trị thật (10/phút + 100/ngày, 3/phút) được test ở
+    # AiRateLimitTest và UserImportTest (hạ xuống bằng @TestPropertySource)
+    ai-per-minute: 100000
+    ai-per-day: 100000
+    import-per-minute: 100000
+    overview-per-minute: 100000
+  limits:
+    # Nhiều test cũ bắn 8-12 request song song từ cùng một IP (127.0.0.1): nới trần request đồng thời theo IP (mặc định thật là 8). Giá trị thật được test ở
+    # ConcurrentRequestLimitTest (đặt lại 8 bằng @TestPropertySource).
+    max-concurrent-requests-per-ip: 100
+  storage:
+    # Thư mục tạm riêng cho test (LeaveRequestTest tự dọn). Hậu tố theo worker của Gradle (org.gradle.test.worker) để các JVM test chạy song song không xóa tệp của nhau. Giới hạn 1 MB để test file quá lớn không tốn RAM.
+    dir: ${java.io.tmpdir}/kstudy-test-uploads-${org.gradle.test.worker:0}
+    max-file-bytes: 1048576
+    max-files-per-request: 3
+    # Nhiều test gửi đơn đồng thời: nới số lượt upload đồng thời (mặc định thật là 2). Test chuyên biệt đặt giá trị nhỏ bằng @TestPropertySource.
+    max-concurrent-uploads: 100
+    # Như trên: các test cũ cho CÙNG MỘT người dùng gửi/tải nhiều lượt song song. Giá trị thật (1 upload, 2 tải mỗi người) được test ở UploadPerUserLimitTest, LeaveDownloadPerUserLimitTest.
+    max-concurrent-uploads-per-user: 100
+    max-concurrent-downloads-per-user: 100
+    # Các test cũ gửi nhiều đơn cùng lúc: nới hạn mức dung lượng. Test hạn mức đặt giá trị nhỏ bằng @TestPropertySource.
+    max-bytes-per-student-in-window: 1073741824
+  leave:
+    # Như trên: nới số đơn chờ tối đa cho các test cũ (mặc định thật là 5, xem LeaveQuotaTest)
+    max-pending-per-class: 1000

@@ -57,7 +57,7 @@ class AiAssistantFragmentTest {
         KstudyViewModelFactory.useRealServices()
     }
 
-    // In the app the signed-in user comes from AuthViewModel (Firestore); here the chat is started directly
+    // Trong app người dùng đăng nhập lấy từ AuthViewModel (backend); ở đây khởi động chat trực tiếp
     private fun launchAsStudent(showBackButton: Boolean = false): ActivityScenario<FragmentHostActivity> {
         val scenario = launchFragment { AiAssistantFragment.newInstance(showBackButton) }
         scenario.onActivity { activity ->
@@ -137,7 +137,7 @@ class AiAssistantFragmentTest {
 
             val request = ai.requests.single()
             assertEquals("Em vắng mấy buổi?", request.message)
-            assertTrue(request.systemInstruction.contains("có mặt 2, muộn 1, vắng 2, tỷ lệ đi học 60%"))
+            assertTrue(request.context.contains("có mặt 2, muộn 1, vắng 2, tỷ lệ đi học 60%"))
             saveScreenshot("chat_2_answer")
         }
     }

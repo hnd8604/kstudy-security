@@ -8,6 +8,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -38,11 +39,12 @@ class StatsViewModelTest {
         clear()
         set(2026, Calendar.OCTOBER, 11, 15, 30)
     }.time
+    private var clockOffset = 0L
     private val viewModel = StatsViewModel(
         dataSource = dataSource,
         aiService = ai,
         worker = mainDispatcherRule.dispatcher,
-        now = { exportTime }
+        now = { Date(exportTime.time + clockOffset) }
     )
 
     // --- Loading ---
@@ -70,7 +72,7 @@ class StatsViewModelTest {
     }
 
     @Test
-    fun loadClassReport_whenFirestoreFails_reportsAnErrorInsteadOfCrashing() = runTest(mainDispatcherRule.dispatcher) {
+    fun loadClassReport_whenLoadingFails_reportsAnErrorInsteadOfCrashing() = runTest(mainDispatcherRule.dispatcher) {
         dataSource.failure = IOException("offline")
 
         viewModel.loadClassReport("c1")
@@ -96,7 +98,7 @@ class StatsViewModelTest {
     }
 
     @Test
-    fun loadStudentStats_whenFirestoreFails_reportsAnError() = runTest(mainDispatcherRule.dispatcher) {
+    fun loadStudentStats_whenLoadingFails_reportsAnError() = runTest(mainDispatcherRule.dispatcher) {
         dataSource.failure = IOException("offline")
 
         viewModel.loadStudentStats("s3")
@@ -115,6 +117,53 @@ class StatsViewModelTest {
         advanceUntilIdle()
 
         assertEquals(StatusCount(present = 20, late = 4, absent = 6), viewModel.systemOverview.value)
+    }
+
+    // Mỗi lần tải là 1 + (số lớp) yêu cầu: dựng lại màn hình (xoay) không được gọi lại server
+    @Test
+    fun loadSystemOverview_calledAgainSoonAfter_doesNotLoadAgain() = runTest(mainDispatcherRule.dispatcher) {
+        viewModel.loadSystemOverview()
+        advanceUntilIdle()
+        viewModel.loadSystemOverview()
+        advanceUntilIdle()
+
+        assertEquals(listOf("all"), dataSource.calls)
+    }
+
+    @Test
+    fun loadSystemOverview_afterItGotStale_loadsAgain() = runTest(mainDispatcherRule.dispatcher) {
+        viewModel.loadSystemOverview()
+        advanceUntilIdle()
+        clockOffset += StatsViewModel.REUSE_MS + 1
+        viewModel.loadSystemOverview()
+        advanceUntilIdle()
+
+        assertEquals(listOf("all", "all"), dataSource.calls)
+    }
+
+    @Test
+    fun loadSystemOverview_afterAFailure_triesAgain() = runTest(mainDispatcherRule.dispatcher) {
+        dataSource.failure = IOException("no network")
+        viewModel.loadSystemOverview()
+        advanceUntilIdle()
+        dataSource.failure = null
+        viewModel.loadSystemOverview()
+        advanceUntilIdle()
+
+        assertEquals(listOf("all", "all"), dataSource.calls)
+        assertNotNull(viewModel.systemOverview.value)
+    }
+
+    @Test
+    fun loadStudentStats_sameStudentAgainSoonAfter_doesNotLoadAgain_butAnotherStudentDoes() = runTest(mainDispatcherRule.dispatcher) {
+        viewModel.loadStudentStats("s3")
+        advanceUntilIdle()
+        viewModel.loadStudentStats("s3")
+        advanceUntilIdle()
+        viewModel.loadStudentStats("s2")
+        advanceUntilIdle()
+
+        assertEquals(listOf("student:s3", "student:s2"), dataSource.calls)
     }
 
     @Test
@@ -146,7 +195,11 @@ class StatsViewModelTest {
 
     @Test
     fun analyzeClassWithAi_sendsTheClassDataAndPublishesTheCleanedAnswer() = runTest(mainDispatcherRule.dispatcher) {
-        ai.reply = { "**Tổng quan**: lớp đi học 80%." }
+        // AI trả lời bằng bí danh; app đổi lại thành họ tên (mã) khi hiển thị
+        ai.reply = { request ->
+            val alias = Regex("(SV\\d\\d): có mặt 2, muộn 1, vắng 2").find(request.context)!!.groupValues[1]
+            "**Tổng quan**: lớp đi học 80%. Cần lưu ý $alias."
+        }
         viewModel.loadClassReport("c1")
         advanceUntilIdle()
 
@@ -154,12 +207,16 @@ class StatsViewModelTest {
         assertEquals(AiAnalysisState.Loading, viewModel.aiAnalysis.value)
         advanceUntilIdle()
 
-        assertEquals(AiAnalysisState.Success("Tổng quan: lớp đi học 80%."), viewModel.aiAnalysis.value)
+        assertEquals(AiAnalysisState.Success("Tổng quan: lớp đi học 80%. Cần lưu ý Học sinh 3 (SV003)."), viewModel.aiAnalysis.value)
         val request = ai.requests.single()
         assertTrue(request.history.isEmpty())
-        assertTrue(request.systemInstruction.contains("vắng quá 20% số buổi"))
-        assertTrue(request.message.contains("Lớp \"Toán cao cấp A1\""))
-        assertTrue(request.message.contains("SV003 Học sinh 3: có mặt 2, muộn 1, vắng 2"))
+        assertTrue(request.context.contains("Vắng quá 20% số buổi"))
+        assertTrue(request.context.contains("Lớp \"Toán cao cấp A1\""))
+        // Gửi đi chỉ có bí danh, không có họ tên hay mã sinh viên
+        assertTrue(Regex("SV\\d\\d: có mặt 2, muộn 1, vắng 2").containsMatchIn(request.context))
+        assertFalse(request.context.contains("Học sinh 3"))
+        assertFalse(request.context.contains("SV003"))
+        assertTrue(request.message.contains("3. Đề xuất"))
     }
 
     @Test

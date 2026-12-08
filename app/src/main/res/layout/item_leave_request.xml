@@ -38,6 +38,14 @@
         android:layout_marginTop="4dp"
         android:textAppearance="@style/TextAppearance.Kstudy.Body.Secondary" />
 
+    <!-- Mỗi tệp minh chứng một nút bấm để tải về xem (thêm bằng mã) -->
+    <LinearLayout
+        android:id="@+id/layoutLeaveAttachments"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone" />
+
     <!-- Only shown to the teacher while the request is waiting for a decision -->
     <LinearLayout
         android:id="@+id/layoutLeaveActions"

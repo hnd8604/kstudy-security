@@ -10,11 +10,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.edu.actvn.kstudy.data.model.CourseClass
+import vn.edu.actvn.kstudy.data.remote.ApiError
+import vn.edu.actvn.kstudy.data.repository.StudentImportException
 import vn.edu.actvn.kstudy.data.repository.StudentImportStore
 import vn.edu.actvn.kstudy.util.ImportFileException
 import vn.edu.actvn.kstudy.util.ImportPreview
 import vn.edu.actvn.kstudy.util.ImportedStudent
-import vn.edu.actvn.kstudy.util.PasswordRules
 import vn.edu.actvn.kstudy.util.SpreadsheetReader
 import vn.edu.actvn.kstudy.util.StudentImport
 import vn.edu.actvn.kstudy.util.XlsxWriter
@@ -25,37 +26,39 @@ import java.util.Date
 import java.util.Locale
 
 sealed class ImportState {
-    // No file yet; `error` says why the last one could not be used
+    // Chưa có file; `error` nói vì sao file vừa chọn không dùng được
     data class ChooseFile(val error: String? = null) : ImportState()
     object Reading : ImportState()
-    // The rows of the file, checked; `saving` while the import is being written
+    // Các dòng của file đã kiểm tra; `saving` là lúc đang ghi lên server
     data class Preview(val fileName: String, val preview: ImportPreview, val saving: Boolean = false) : ImportState()
 }
 
-// What a saved import leaves to show once: the summary, and the first password of every
-// account created, which nobody can read again afterwards
+// Kết quả một lần import để hiện MỘT lần: tóm tắt, và mật khẩu tạm (do SERVER sinh) của từng tài khoản đã tạo,
+// không ai đọc lại được sau đó. `warning` có giá trị khi import dừng giữa chừng: các tài khoản trong
+// `accounts` đã tồn tại, phần còn lại chưa được tạo.
 class ImportResult(
     val message: String,
     val accounts: List<ImportedStudent>,
-    val accountsFile: ExportedReport? // the same accounts as an Excel file to share; null when none
+    // Cùng danh sách tài khoản dạng Excel để chia sẻ (chỉ ở bộ nhớ, ghi ra đĩa khi bấm "Chia sẻ"); null khi không có
+    val accountsFile: ExportedReport?,
+    val warning: String? = null
 )
 
-// Creates many student accounts at once from an Excel or CSV file: read, check, show, save
+// Tạo hàng loạt tài khoản học sinh từ file Excel hoặc CSV: đọc, kiểm tra, xem trước, lưu
 class ImportStudentsViewModel(
     private val store: StudentImportStore,
     private val worker: CoroutineDispatcher = Dispatchers.Default,
-    private val newPassword: () -> String = { PasswordRules.generate() },
     private val now: () -> Date = { Date() }
 ) : ViewModel() {
 
     private val _state = MutableLiveData<ImportState>(ImportState.ChooseFile())
     val state: LiveData<ImportState> = _state
 
-    // The classes the new students can be put into straight away
+    // Các lớp có thể xếp học sinh mới vào ngay
     private val _classes = MutableLiveData<List<CourseClass>>(emptyList())
     val classes: LiveData<List<CourseClass>> = _classes
 
-    // Set once the import has been saved; the screen shows it and then closes
+    // Có giá trị khi import đã lưu xong; màn hình hiện nó rồi đóng
     private val _finished = MutableLiveData<ImportResult?>()
     val finished: LiveData<ImportResult?> = _finished
 
@@ -72,13 +75,13 @@ class ImportStudentsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // The import still works, only without putting the students into a class
+                // Import vẫn chạy được, chỉ là không xếp học sinh vào lớp
                 _classes.value = emptyList()
             }
         }
     }
 
-    // open: gives the content of the file the admin picked, null when it cannot be opened
+    // open: đưa nội dung file admin đã chọn, null khi không mở được
     fun openFile(fileName: String, open: () -> InputStream?) {
         if (_state.value == ImportState.Reading) return
         _state.value = ImportState.Reading
@@ -111,16 +114,12 @@ class ImportStudentsViewModel(
         _state.value = ImportState.ChooseFile()
     }
 
-    // classId: the class to put the students into, null for none. Students of the file who
-    // already have an account are not created again, but they are put into the class as well.
+    // classId: lớp để xếp học sinh vào, null là không xếp. Học sinh trong file đã có tài khoản
+    // thì không tạo lại, nhưng vẫn được xếp vào lớp.
     fun importStudents(classId: String?) {
         val current = _state.value as? ImportState.Preview ?: return
         if (current.saving) return
-        // Made now and not in the preview: choosing another file must not show passwords that
-        // never get saved
-        val students = current.preview.newStudents.map {
-            if (it.password.isEmpty()) it.copy(password = newPassword()) else it
-        }
+        val students = current.preview.newStudents
         val alsoEnrollIds = if (classId != null) current.preview.existingIds else emptyList()
         if (students.isEmpty() && alsoEnrollIds.isEmpty()) {
             _errorMessage.value = NOTHING_TO_IMPORT
@@ -129,17 +128,31 @@ class ImportStudentsViewModel(
         _state.value = current.copy(saving = true)
         viewModelScope.launch {
             try {
-                store.importStudents(students, classId, alsoEnrollIds)
+                // Server sinh mật khẩu tạm và trả về cùng tài khoản đã tạo (theo lô ≤200 dòng)
+                val created = store.importStudents(students, classId, alsoEnrollIds)
                 _finished.value = ImportResult(
-                    message = summary(students.size, classId, students.size + alsoEnrollIds.size),
-                    accounts = students,
-                    accountsFile = if (students.isEmpty()) null else accountsFile(students)
+                    message = summary(created.size, classId, created.size + alsoEnrollIds.size),
+                    accounts = created,
+                    accountsFile = if (created.isEmpty()) null else accountsFile(created)
                 )
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: StudentImportException) {
+                if (e.created.isEmpty()) {
+                    _state.value = current
+                    _errorMessage.value = e.message
+                } else {
+                    // Một số lô đã tạo xong: đưa mật khẩu tạm của chúng cho admin kèm lý do dừng
+                    _finished.value = ImportResult(
+                        message = summary(e.created.size, classId, e.created.size + alsoEnrollIds.size),
+                        accounts = e.created,
+                        accountsFile = accountsFile(e.created),
+                        warning = e.message
+                    )
+                }
             } catch (e: Exception) {
                 _state.value = current
-                _errorMessage.value = IMPORT_FAILED
+                _errorMessage.value = if (e is ApiError) e.message else IMPORT_FAILED
             }
         }
     }
@@ -161,7 +174,7 @@ class ImportStudentsViewModel(
         }
     }
 
-    // The screen calls these after handling a one-shot event, so it is not replayed on rotation
+    // Màn hình gọi các hàm này sau khi xử lý sự kiện một lần, để nó không bị phát lại khi xoay màn hình
     fun clearTemplate() {
         _template.value = null
     }
@@ -170,8 +183,8 @@ class ImportStudentsViewModel(
         _errorMessage.value = null
     }
 
-    // The accounts are saved by now: a file that cannot be written must not turn that into a
-    // failure, the passwords are still on screen
+    // Lúc này tài khoản đã được lưu: không tạo được file thì không được coi là thất bại,
+    // mật khẩu vẫn đang hiện trên màn hình
     private suspend fun accountsFile(accounts: List<ImportedStudent>): ExportedReport? = try {
         val date = now()
         val createdAt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(date)

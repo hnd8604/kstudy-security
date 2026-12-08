@@ -86,8 +86,7 @@ object ScheduleUtils {
         "07:30-09:00" to intArrayOf(7, 30, 9, 0),
         "09:30-11:00" to intArrayOf(9, 30, 11, 0),
         "13:30-15:30" to intArrayOf(13, 30, 15, 30),
-        "15:30-17:00" to intArrayOf(15, 30, 17, 0),
-        "04:00-05:30" to intArrayOf(4, 0, 5, 30) // TEMP TEST SLOT - remove before submission
+        "15:30-17:00" to intArrayOf(15, 30, 17, 0)
     )
 
     fun findUpcomingClass(classes: List<CourseClass>): UpcomingClass? {

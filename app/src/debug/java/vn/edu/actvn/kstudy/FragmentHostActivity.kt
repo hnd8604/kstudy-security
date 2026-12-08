@@ -10,7 +10,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 
 // Hosts a single fragment for the UI tests in src/androidTest. The real main activities cannot be
-// used there because they load the signed-in user from Firestore as soon as they start.
+// used there because they load the signed-in user from the backend as soon as they start.
 class FragmentHostActivity : AppCompatActivity() {
 
     override fun onCreate(saved: Bundle?) {

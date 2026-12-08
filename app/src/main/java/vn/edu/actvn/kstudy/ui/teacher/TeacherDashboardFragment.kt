@@ -1,5 +1,6 @@
 package vn.edu.actvn.kstudy.ui.teacher
 
+import android.widget.Toast
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -85,6 +86,14 @@ class TeacherDashboardFragment : Fragment() {
             }
         }
 
+        // Lỗi tải (mất mạng, phiên hết hạn...) phải hiện ra thay vì để số liệu "--" mà không báo gì
+        // LiveData giữ giá trị cũ: quay lại từ back stack thì bỏ qua lỗi của lần tải trước
+        val staleResult = viewModel.operationResult.value
+        viewModel.operationResult.observe(viewLifecycleOwner) { result ->
+            if (result === staleResult) return@observe
+            val (success, message) = result
+            if (!success) Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+        }
         viewModel.loadTeacher(teacherUserId)
 
         return view

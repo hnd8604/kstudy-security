@@ -58,6 +58,13 @@ class AdminDashboardFragment : Fragment() {
             }
         }
 
+        view.findViewById<View>(R.id.btnAdminDevices).setOnClickListener {
+            parentFragmentManager.beginTransaction()
+                .replace(R.id.adminFragmentContainer, AdminDevicesFragment.pending())
+                .addToBackStack(null)
+                .commit()
+        }
+
         view.findViewById<View>(R.id.btnAdminAiAssistant).setOnClickListener {
             parentFragmentManager.beginTransaction()
                 .replace(R.id.adminFragmentContainer, AiAssistantFragment.newInstance(showBackButton = true))
@@ -81,7 +88,6 @@ class AdminDashboardFragment : Fragment() {
         }
 
         viewModel.loadDashboardStats()
-        viewModel.loadActiveSessions()
         statsViewModel.loadSystemOverview()
 
         return view

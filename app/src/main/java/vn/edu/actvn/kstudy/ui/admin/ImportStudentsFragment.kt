@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import vn.edu.actvn.kstudy.R
+import vn.edu.actvn.kstudy.security.SecureScreen
 import vn.edu.actvn.kstudy.data.model.CourseClass
 import vn.edu.actvn.kstudy.ui.adapter.ImportRowAdapter
 import vn.edu.actvn.kstudy.ui.common.FormFields
@@ -30,8 +31,7 @@ import vn.edu.actvn.kstudy.viewmodel.ImportState
 import vn.edu.actvn.kstudy.viewmodel.ImportStudentsViewModel
 import vn.edu.actvn.kstudy.viewmodel.KstudyViewModelFactory
 
-// Creates many student accounts at once: the admin picks an Excel or CSV file, checks the
-// preview of every row and confirms
+// Tạo hàng loạt tài khoản học sinh: admin chọn file Excel hoặc CSV, xem trước từng dòng rồi xác nhận
 class ImportStudentsFragment : Fragment() {
 
     private lateinit var viewModel: ImportStudentsViewModel
@@ -40,15 +40,21 @@ class ImportStudentsFragment : Fragment() {
     private lateinit var actvClass: AutoCompleteTextView
 
     private var classes = listOf<CourseClass>()
-    // The class to put the students into; null for none
+    // Lớp để xếp học sinh vào; null là không xếp
     private var selectedClass: CourseClass? = null
 
-    // The created accounts with their first passwords, while on screen
+    // Các tài khoản đã tạo kèm mật khẩu tạm, khi đang hiện trên màn hình
     private var accountsDialog: AlertDialog? = null
 
-    // The system file picker needs no storage permission
+    // Bộ chọn file của hệ thống không cần quyền lưu trữ
     private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) openFile(uri)
+    }
+
+    override fun onCreate(saved: Bundle?) {
+        super.onCreate(saved)
+        // Màn xem trước có email, số điện thoại, ngày sinh, địa chỉ của học sinh: chặn chụp màn hình
+        SecureScreen.protect(this)
     }
 
     override fun onCreateView(
@@ -74,7 +80,7 @@ class ImportStudentsFragment : Fragment() {
         rv.layoutManager = LinearLayoutManager(requireContext())
         val adapter = ImportRowAdapter(emptyList())
         rv.adapter = adapter
-        // The preview the list is showing: the state is published again while it is being saved
+        // Bản xem trước danh sách đang hiện: trạng thái được phát lại khi đang lưu
         var shownPreview: ImportPreview? = null
 
         view.findViewById<View>(R.id.btnBackImport).setOnClickListener {
@@ -93,7 +99,7 @@ class ImportStudentsFragment : Fragment() {
             viewModel.importStudents(selectedClass?.id)
         }
         actvClass.setOnItemClickListener { _, _, position, _ ->
-            // The first choice is "no class"
+            // Lựa chọn đầu tiên là "không xếp lớp"
             selectedClass = classes.getOrNull(position - 1)
             showConfirmButton()
         }
@@ -114,7 +120,7 @@ class ImportStudentsFragment : Fragment() {
                     if (state.preview !== shownPreview) {
                         shownPreview = state.preview
                         adapter.updateList(state.preview.rows)
-                        // Another file starts at its first row, not where the last list was left
+                        // File khác bắt đầu từ dòng đầu, không phải chỗ danh sách trước đã cuộn tới
                         rv.scrollToPosition(0)
                     }
                     btnOtherFile.isEnabled = !state.saving
@@ -128,7 +134,7 @@ class ImportStudentsFragment : Fragment() {
             classes = list
             selectedClass = list.firstOrNull { it.id == selectedClass?.id }
             FormFields.setChoices(actvClass, listOf(NO_CLASS) + list.map { classLabel(it) })
-            // Without filtering, otherwise the dropdown would only offer the choice it already shows
+            // Không lọc, nếu không danh sách thả xuống chỉ còn đúng lựa chọn đang hiện
             actvClass.setText(selectedClass?.let { classLabel(it) } ?: NO_CLASS, false)
             showConfirmButton()
         }
@@ -136,7 +142,7 @@ class ImportStudentsFragment : Fragment() {
         viewModel.finished.observe(viewLifecycleOwner) { result ->
             if (result == null) return@observe
             if (result.accounts.isEmpty()) {
-                // Only students who already had an account were put into a class
+                // Chỉ có học sinh đã có tài khoản được xếp vào lớp
                 Toast.makeText(requireContext(), result.message, Toast.LENGTH_LONG).show()
                 parentFragmentManager.popBackStack()
             } else {
@@ -153,7 +159,16 @@ class ImportStudentsFragment : Fragment() {
 
         viewModel.errorMessage.observe(viewLifecycleOwner) { message ->
             if (message != null) {
-                Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+                // Lỗi nhiều dòng (409 IMPORT_CONFLICT theo từng dòng của file) quá dài cho Toast: hiện trong hộp thoại
+                if (message.contains('\n')) {
+                    MaterialAlertDialogBuilder(requireContext())
+                        .setTitle("Không nhập được")
+                        .setMessage(message)
+                        .setPositiveButton("Đóng", null)
+                        .show()
+                } else {
+                    Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+                }
                 viewModel.clearErrorMessage()
             }
         }
@@ -164,7 +179,7 @@ class ImportStudentsFragment : Fragment() {
     }
 
     private fun openFile(uri: Uri) {
-        // The application's resolver, so that the ViewModel reading the file does not hold on to this screen
+        // Dùng resolver của application để ViewModel đọc file không giữ tham chiếu tới màn hình này
         val resolver = requireContext().applicationContext.contentResolver
         viewModel.openFile(fileName(resolver, uri)) { resolver.openInputStream(uri) }
     }
@@ -187,7 +202,7 @@ class ImportStudentsFragment : Fragment() {
         return parts.joinToString(" • ")
     }
 
-    // What the button will do depends on the file and on the class chosen
+    // Nút này làm gì tùy theo file và lớp đã chọn
     private fun showConfirmButton() {
         val state = viewModel.state.value as? ImportState.Preview ?: return
         val created = state.preview.newStudents.size
@@ -203,32 +218,37 @@ class ImportStudentsFragment : Fragment() {
     private fun classLabel(courseClass: CourseClass): String =
         if (courseClass.academicYear.isBlank()) courseClass.name else "${courseClass.name} (${courseClass.academicYear})"
 
-    // The first passwords exist nowhere else (the database keeps only their hash), so the dialog
-    // cannot be dismissed by accident and sharing the file leaves it open
+    // Mật khẩu tạm không có ở nơi nào khác (server chỉ giữ bản băm), nên hộp thoại không thể
+    // đóng nhầm và chia sẻ file không làm nó đóng
     private fun showAccounts(result: ImportResult) {
         accountsDialog?.dismiss()
         val context = requireContext()
         val accounts = result.accounts.joinToString("\n") { "${it.username}  •  ${it.password}" }
+        val warning = result.warning?.let { "$it\n\n" } ?: ""
         val builder = MaterialAlertDialogBuilder(context)
             .setTitle("Đã tạo ${result.accounts.size} tài khoản")
             .setMessage(
-                "${result.message}\n\n" +
+                "$warning${result.message}\n\n" +
                     "Tên đăng nhập và mật khẩu ban đầu (chỉ hiện một lần, hãy lưu lại để phát cho học sinh; " +
                     "học sinh phải đổi mật khẩu ở lần đăng nhập đầu tiên):\n\n$accounts"
             )
             .setCancelable(false)
             .setNegativeButton("Xong") { _, _ ->
                 accountsDialog = null
-                // The list of students loads again when it comes back to the front
+                ReportSharer.deleteCredentials(context)
+                // Danh sách học sinh tự tải lại khi quay về màn hình trước
                 parentFragmentManager.popBackStack()
             }
         if (result.accountsFile != null) builder.setPositiveButton("Chia sẻ file Excel", null)
-        val dialog = builder.show()
+        // Mật khẩu tạm hiện trên màn hình: chặn chụp/quay màn hình
+        val dialog = builder.create()
+        SecureScreen.protect(dialog)
+        dialog.show()
         accountsDialog = dialog
         val file = result.accountsFile ?: return
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             try {
-                val uri = ReportSharer.save(context, file)
+                val uri = ReportSharer.saveCredentials(context, file)
                 ReportSharer.share(context, uri, "Danh sách tài khoản học sinh", "Chia sẻ danh sách tài khoản")
             } catch (e: Exception) {
                 Toast.makeText(context, "Không lưu được file. Hãy chép lại danh sách trên màn hình.", Toast.LENGTH_LONG).show()
@@ -237,9 +257,11 @@ class ImportStudentsFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        // A rotation shows the dialog again from the result kept by the ViewModel
+        // Xoay màn hình thì hộp thoại được dựng lại từ kết quả ViewModel đang giữ
         accountsDialog?.dismiss()
         accountsDialog = null
+        // File chứa mật khẩu tạm (nếu admin đã bấm "Chia sẻ") không được ở lại trong cache
+        ReportSharer.deleteCredentials(requireContext().applicationContext)
         super.onDestroyView()
     }
 
@@ -273,8 +295,8 @@ class ImportStudentsFragment : Fragment() {
     private companion object {
         const val NO_CLASS = "Không xếp lớp"
 
-        // File managers do not agree on the type of a CSV file, so the plain ones are let through
-        // as well; SpreadsheetReader tells what the file really is from its content
+        // Các trình quản lý file không thống nhất kiểu của file CSV nên cho qua cả các kiểu thông thường;
+        // SpreadsheetReader tự nhận ra file là gì từ nội dung
         val FILE_TYPES = arrayOf(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.ms-excel",

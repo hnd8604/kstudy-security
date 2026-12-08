@@ -8,6 +8,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import vn.edu.actvn.kstudy.R
 import vn.edu.actvn.kstudy.data.model.Teacher
+import vn.edu.actvn.kstudy.util.TempPasswordLabel
 
 class TeacherAdapter(
     private var list: List<Teacher>,
@@ -41,6 +42,7 @@ class TeacherAdapter(
         private val btnDelete: Button = view.findViewById(R.id.btnDeleteTeacher)
         private val btnResetPassword: Button = view.findViewById(R.id.btnResetTeacherPassword)
         private val tvInitials: TextView = view.findViewById(R.id.tvInitials)
+        private val tvTempPassword: TextView = view.findViewById(R.id.tvTeacherTempPassword)
 
         fun bind(
             teacher: Teacher,
@@ -48,7 +50,9 @@ class TeacherAdapter(
             onDelete: (Teacher) -> Unit,
             onResetPassword: (Teacher) -> Unit
         ) {
-            tvName.text = teacher.name
+            // Tài khoản bị khóa (thay cho xóa) hiện rõ, nút "Xóa" đổi thành "Mở khóa"
+            tvName.text = if (teacher.enabled) teacher.name else "${teacher.name} (Đã khóa)"
+            btnDelete.text = if (teacher.enabled) "Khóa" else "Mở khóa"
             tvSubject.text = teacher.subject
             tvPhone.text = "SĐT: ${teacher.phone.ifBlank { "N/A" }}"
             
@@ -64,6 +68,11 @@ class TeacherAdapter(
                 "GV"
             }
             tvInitials.text = initials.uppercase()
+
+            // Hạn của mật khẩu tạm để admin biết khi nào cần cấp lại
+            val tempLabel = TempPasswordLabel.of(teacher.tempPasswordExpiresAt, System.currentTimeMillis())
+            tvTempPassword.text = tempLabel.orEmpty()
+            tvTempPassword.visibility = if (tempLabel == null) View.GONE else View.VISIBLE
 
             btnEdit.setOnClickListener { onEdit(teacher) }
             btnDelete.setOnClickListener { onDelete(teacher) }
