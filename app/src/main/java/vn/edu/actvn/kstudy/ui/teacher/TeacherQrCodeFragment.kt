@@ -56,6 +56,8 @@ class TeacherQrCodeFragment : Fragment() {
     private var currentCode: SessionCode? = null
     private var secondsLeft: Long = 0
     private var loops: List<Job> = emptyList()
+    // Số sinh viên chưa điểm danh theo lần tải danh sách gần nhất (null: chưa tải được), dùng cho hộp thoại đóng phiên
+    private var unmarkedCount: Int? = null
     private lateinit var adapter: AttendanceRecordAdapter
 
     companion object {
@@ -115,7 +117,7 @@ class TeacherQrCodeFragment : Fragment() {
         adapter = AttendanceRecordAdapter(emptyList()) { record, newStatus -> askReasonAndAdjust(record, newStatus) }
         rv.adapter = adapter
 
-        view.findViewById<Button>(R.id.btnEndSession).setOnClickListener { closeSession(it as Button) }
+        view.findViewById<Button>(R.id.btnEndSession).setOnClickListener { confirmCloseSession(it as Button) }
         return view
     }
 
@@ -193,6 +195,7 @@ class TeacherQrCodeFragment : Fragment() {
         try {
             val records = repository.records(sessionId)
             val present = records.count { it.status == "PRESENT" || it.status == "LATE" }
+            unmarkedCount = records.count { it.status == null }
             view.findViewById<TextView>(R.id.tvQrStats).text = "Đã điểm danh: $present / ${records.size} sinh viên"
             view.findViewById<ProgressBar>(R.id.pbQrProgress).apply {
                 max = records.size
@@ -202,7 +205,8 @@ class TeacherQrCodeFragment : Fragment() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Lần sau thử lại; lỗi mã đã hiện ở phần mã QR
+            // Lần sau thử lại; lỗi mã đã hiện ở phần mã QR. Không giữ số chưa điểm danh cũ cho hộp thoại đóng phiên
+            unmarkedCount = null
         }
     }
 
@@ -243,6 +247,29 @@ class TeacherQrCodeFragment : Fragment() {
                     }
                 }
             }
+            .show()
+    }
+
+    // Đóng phiên không hoàn tác được (sinh viên chưa điểm danh bị ghi vắng và nhận thông báo) nên hỏi lại trước
+    private fun confirmCloseSession(button: Button) {
+        val unmarked = unmarkedCount
+        val message = if (unmarked != null && unmarked > 0) {
+            "Còn $unmarked sinh viên chưa điểm danh sẽ bị ghi vắng. Sau khi đóng, sinh viên không quét mã được nữa."
+        } else {
+            "Sau khi đóng, sinh viên không quét mã được nữa; ai chưa điểm danh sẽ bị ghi vắng."
+        }
+        // Tắt nút trong lúc hộp thoại mở để bấm hai lần không mở hai hộp thoại / gửi đóng phiên hai lần
+        button.isEnabled = false
+        var confirmed = false
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Chốt danh sách và đóng phiên?")
+            .setMessage(message)
+            .setNegativeButton("Hủy", null)
+            .setPositiveButton("Đóng phiên") { _, _ ->
+                confirmed = true
+                if (view != null) closeSession(button)
+            }
+            .setOnDismissListener { if (!confirmed) button.isEnabled = true }
             .show()
     }
 
